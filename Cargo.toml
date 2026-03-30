@@ -1,0 +1,22 @@
+[package]
+name = "rustenium-identity"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rustenium = { path = "../rustenium/rustenium" }
+rustenium-cdp-definitions = { path = "../rustenium/rustenium-cdp-definitions" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+thiserror = "2"
+rand = "0.9"
+reqwest = { version = "0.12", features = ["json", "socks"] }
+
+[features]
+default = []
+bson = ["dep:bson"]
+
+[dependencies.bson]
+version = "2"
+optional = true
