@@ -3,11 +3,12 @@ name = "rustenium-identity"
 version = "0.1.0"
 edition = "2024"
 description = "A versatile stealth overlay for rustenium"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/dashn9/rustenium-identity"
 homepage = "https://github.com/dashn9/rustenium-identity"
 readme = "README.md"
-categories = ["stealth", "browser", "automation", "development-tools::testing", "api-bindings"]
-keywords = ["stealth", "cdp", "bidi", "webdriver", "browser", "automation", "testing", "selenium"]
+categories = ["emulators", "security", "config", "development-tools::testing", "api-bindings"]
+keywords = ["stealth", "cdp", "bidi", "webdriver", "automation"]
 
 [dependencies]
 rustenium ="1.1.0"
