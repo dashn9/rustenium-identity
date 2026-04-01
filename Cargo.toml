@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rustenium = { path = "../rustenium/rustenium" }
-rustenium-cdp-definitions = { path = "../rustenium/rustenium-cdp-definitions" }
+rustenium ="1.1.0"
+rustenium-cdp-definitions = "0.2.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time"] }

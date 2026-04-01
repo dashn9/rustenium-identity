@@ -4,6 +4,7 @@ pub mod tz;
 pub mod error;
 pub mod cdp;
 pub mod script;
+pub mod preset;
 
 use error::IdentityError;
 use rustenium::browsers::chrome::browser::{ChromeBrowser, ChromeConfig};
@@ -82,49 +83,17 @@ impl IdentitySession {
     }
 
     /// Access the underlying rustenium ChromeBrowser.
-    pub fn inner(&self) -> &ChromeBrowser {
+    pub fn browser(&self) -> &ChromeBrowser {
         &self.browser
     }
 
     /// Mutable access to the underlying rustenium ChromeBrowser.
-    pub fn inner_mut(&mut self) -> &mut ChromeBrowser {
+    pub fn browser_mut(&mut self) -> &mut ChromeBrowser {
         &mut self.browser
     }
 
     /// Get the identity.
     pub fn identity(&self) -> &Identity {
         &self.identity
-    }
-
-    /// Construct the User-Agent string for an identity without launching.
-    pub fn user_agent(identity: &Identity) -> Result<String, IdentityError> {
-        ua::build_user_agent(identity)
-    }
-
-    /// Navigate to a URL via CDP.
-    pub async fn navigate(&mut self, url: &str) -> Result<(), IdentityError> {
-        self.browser
-            .navigate(url)
-            .await
-            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
-        Ok(())
-    }
-
-    /// Push updated GPU/WebGL parameters to the running page via JS evaluation.
-    pub async fn update_gpu(&mut self, gpu: &identity::Gpu) -> Result<(), IdentityError> {
-        use rustenium_cdp_definitions::js_protocol::runtime::commands::Evaluate;
-        const UPDATE_GPU_JS: &str = include_str!("../js/update_gpu.js");
-        let js = UPDATE_GPU_JS
-            .replace("{{WEBGL_VENDOR}}", &gpu.webgl_vendor.replace('"', r#"\""#))
-            .replace("{{WEBGL_RENDERER}}", &gpu.webgl_renderer.replace('"', r#"\""#));
-        let cmd = Evaluate::builder()
-            .expression(js)
-            .build()
-            .unwrap();
-        self.browser
-            .send_command(cmd.into())
-            .await
-            .map_err(|e| IdentityError::GpuUpdateError(e.to_string()))?;
-        Ok(())
     }
 }

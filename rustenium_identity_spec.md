@@ -269,8 +269,8 @@ impl IdentitySession {
     pub async fn launch(config: impl Into<IdentityConfig>) -> Result<Self, IdentityError>;
 
     /// Access the underlying rustenium ChromeBrowser.
-    pub fn inner(&self) -> &ChromeBrowser;
-    pub fn inner_mut(&mut self) -> &mut ChromeBrowser;
+    pub fn browser(&self) -> &ChromeBrowser;
+    pub fn browser_mut(&mut self) -> &mut ChromeBrowser;
 
     /// Get the identity.
     pub fn identity(&self) -> &Identity;

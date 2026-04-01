@@ -14,4 +14,6 @@ pub enum IdentityError {
     InjectionError(String),
     #[error("gpu update dispatch failed: {0}")]
     GpuUpdateError(String),
+    #[error("no identity found with id={0}")]
+    NotFound(u64),
 }
