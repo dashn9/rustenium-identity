@@ -3,6 +3,28 @@ use serde::{Deserialize, Serialize};
 /// Top-level identity record. Serialises to/from the MongoDB document
 /// schema produced by persona_generator.py.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum IdentityCountryGeo {
+    US,
+    UK,
+    JP,
+    DE,
+    FR,
+    CA,
+    AU,
+    IN,
+    BR,
+    KR,
+    IT,
+    ES,
+    NL,
+    PL,
+    SE,
+    MX,
+    SG,
+    ZA,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub id: Option<u64>,
 
@@ -26,10 +48,12 @@ pub struct Identity {
     pub memory: u8,
     pub gpu: Gpu,
 
+    pub geo: IdentityCountryGeo,
+
     /// e.g. ["en-US", "en"]
     pub language: Vec<String>,
     pub history_count: Option<u16>,
-    /// Full URL with credentials, optional
+    /// Full URL with credentials
     pub proxy: Option<String>,
     /// IANA timezone string. If None, fetched from ip-api.com via proxy.
     pub timezone: Option<String>,

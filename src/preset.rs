@@ -13,7 +13,7 @@
 //! ```
 
 use crate::error::IdentityError;
-use crate::identity::{Browser, Gpu, Identity, NavigatorPlatform, Os, PlatformInfo, ScreenResolution};
+use crate::identity::{Browser, Gpu, Identity, IdentityCountryGeo, NavigatorPlatform, Os, PlatformInfo, ScreenResolution};
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -110,6 +110,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 16,
             memory: 16,
             gpu: nvidia_gpu("GeForce RTX 3080"),
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(12),
             proxy: None,
@@ -131,6 +132,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 8,
             memory: 8,
             gpu: intel_gpu("Intel(R) UHD Graphics 630"),
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(5),
             proxy: None,
@@ -152,6 +154,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 10,
             memory: 16,
             gpu: apple_gpu("Apple M2"),
+            geo: IdentityCountryGeo::UK,
             language: vec!["en-GB".into(), "en".into()],
             history_count: Some(20),
             proxy: None,
@@ -173,6 +176,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 8,
             memory: 8,
             gpu: apple_gpu("Apple M1"),
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(7),
             proxy: None,
@@ -194,6 +198,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 12,
             memory: 16,
             gpu: nvidia_gpu("GeForce GTX 1650"),
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(3),
             proxy: None,
@@ -224,6 +229,7 @@ fn all() -> [Identity; 10] {
                 webgl_renderer: "Adreno (TM) 730".into(),
                 webgl_vendor: "Qualcomm".into(),
             },
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(2),
             proxy: None,
@@ -250,6 +256,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 6,
             memory: 6,
             gpu: apple_gpu("Apple A16 GPU"),
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(4),
             proxy: None,
@@ -271,6 +278,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 8,
             memory: 16,
             gpu: amd_gpu("AMD Radeon RX 6600"),
+            geo: IdentityCountryGeo::FR,
             language: vec!["fr-FR".into(), "fr".into(), "en".into()],
             history_count: Some(9),
             proxy: None,
@@ -292,6 +300,7 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 12,
             memory: 36,
             gpu: apple_gpu("Apple M3 Pro"),
+            geo: IdentityCountryGeo::DE,
             language: vec!["de-DE".into(), "de".into(), "en".into()],
             history_count: Some(15),
             proxy: None,
@@ -322,6 +331,7 @@ fn all() -> [Identity; 10] {
                 webgl_renderer: "Xclipse 920".into(),
                 webgl_vendor: "Samsung".into(),
             },
+            geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(6),
             proxy: None,
