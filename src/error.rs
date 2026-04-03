@@ -16,4 +16,6 @@ pub enum IdentityError {
     GpuUpdateError(String),
     #[error("no identity found with id={0}")]
     NotFound(u64),
+    #[error("proxy error: {0}")]
+    ProxyError(String),
 }

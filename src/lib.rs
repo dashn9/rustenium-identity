@@ -5,8 +5,10 @@ pub mod error;
 pub mod cdp;
 pub mod script;
 pub mod preset;
+pub mod local_proxy_server;
 
 use error::IdentityError;
+use local_proxy_server::start_overlay;
 use rustenium::browsers::chrome::browser::{ChromeBrowser, ChromeConfig};
 use rustenium::browsers::cdp_browser::CdpBrowser;
 
@@ -57,17 +59,16 @@ impl IdentitySession {
         .await?;
 
         let mut chrome_config = config.chrome;
-
-        // Disable BiDi
         chrome_config.enable_bidi = false;
-        // Ensure CDP is enabled
         chrome_config.enable_cdp = true;
 
-        // Add proxy flag if set on identity
-        if let Some(ref proxy) = config.identity.proxy {
-            if !proxy.is_empty() {
+        if let Some(ref proxy_url) = config.identity.proxy {
+            if !proxy_url.is_empty() {
+                let local_addr = start_overlay(proxy_url)
+                    .await
+                    .map_err(|e| IdentityError::ProxyError(e.to_string()))?;
                 let mut flags = chrome_config.browser_flags.unwrap_or_default();
-                flags.push(format!("--proxy-server={}", proxy));
+                flags.push(format!("--proxy-server=http://127.0.0.1:{}", local_addr.port()));
                 chrome_config.browser_flags = Some(flags);
             }
         }
