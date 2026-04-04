@@ -24,6 +24,59 @@ pub enum IdentityCountryGeo {
     ZA,
 }
 
+impl IdentityCountryGeo {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::US => "US",
+            Self::UK => "UK",
+            Self::JP => "JP",
+            Self::DE => "DE",
+            Self::FR => "FR",
+            Self::CA => "CA",
+            Self::AU => "AU",
+            Self::IN => "IN",
+            Self::BR => "BR",
+            Self::KR => "KR",
+            Self::IT => "IT",
+            Self::ES => "ES",
+            Self::NL => "NL",
+            Self::PL => "PL",
+            Self::SE => "SE",
+            Self::MX => "MX",
+            Self::SG => "SG",
+            Self::ZA => "ZA",
+        }
+    }
+}
+
+impl TryFrom<&str> for IdentityCountryGeo {
+    type Error = String;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        match s {
+            "US" => Ok(Self::US),
+            "UK" => Ok(Self::UK),
+            "JP" => Ok(Self::JP),
+            "DE" => Ok(Self::DE),
+            "FR" => Ok(Self::FR),
+            "CA" => Ok(Self::CA),
+            "AU" => Ok(Self::AU),
+            "IN" => Ok(Self::IN),
+            "BR" => Ok(Self::BR),
+            "KR" => Ok(Self::KR),
+            "IT" => Ok(Self::IT),
+            "ES" => Ok(Self::ES),
+            "NL" => Ok(Self::NL),
+            "PL" => Ok(Self::PL),
+            "SE" => Ok(Self::SE),
+            "MX" => Ok(Self::MX),
+            "SG" => Ok(Self::SG),
+            "ZA" => Ok(Self::ZA),
+            other => Err(format!("unknown country code: {other}")),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub id: Option<u64>,
