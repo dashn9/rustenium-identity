@@ -10,7 +10,6 @@ pub mod local_proxy_server;
 use error::IdentityError;
 use local_proxy_server::start_overlay;
 use rustenium::browsers::chrome::browser::{ChromeBrowser, ChromeConfig};
-use rustenium::browsers::cdp_browser::CdpBrowser;
 
 pub use identity::*;
 pub use error::IdentityError as Error;
