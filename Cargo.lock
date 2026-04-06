@@ -1197,9 +1197,9 @@ dependencies = [
 
 [[package]]
 name = "rustenium"
-version = "1.1.2"
+version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebe691d1afcdf3b7a544a84b91da62fb2f96a7ab8345bf329982d441fb676b6f"
+checksum = "e4bea1f872649a00db930d64a93059bf34461993e9ff212233d8637b628be624"
 dependencies = [
  "base64 0.22.1",
  "rand 0.9.2",
@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "rustenium-identity"
-version = "0.1.4"
+version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "bson",
