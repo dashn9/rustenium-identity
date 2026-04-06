@@ -117,12 +117,6 @@ impl Identity {
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(s)
     }
-
-    /// Deserialize from a BSON Document.
-    #[cfg(feature = "bson")]
-    pub fn from_bson(doc: bson::Document) -> Result<Self, bson::de::Error> {
-        bson::from_document(doc)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

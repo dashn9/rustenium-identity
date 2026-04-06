@@ -1,18 +1,21 @@
-pub mod identity;
-pub mod ua;
-pub mod tz;
-pub mod error;
 pub mod cdp;
-pub mod script;
-pub mod preset;
+pub mod error;
+pub mod identity;
 pub mod local_proxy_server;
+pub mod preset;
+pub mod script;
+pub mod tz;
+pub mod ua;
 
 use error::IdentityError;
 use local_proxy_server::start_overlay;
-use rustenium::browsers::chrome::browser::{ChromeBrowser, ChromeConfig};
+use rustenium::browsers::{
+    BidiBrowser,
+    chrome::browser::{ChromeBrowser, ChromeConfig},
+};
 
-pub use identity::*;
 pub use error::IdentityError as Error;
+pub use identity::*;
 
 /// Configuration for launching an identity-spoofed browser session.
 pub struct IdentityConfig {
@@ -67,7 +70,10 @@ impl IdentitySession {
                     .await
                     .map_err(|e| IdentityError::ProxyError(e.to_string()))?;
                 let mut flags = chrome_config.browser_flags.unwrap_or_default();
-                flags.push(format!("--proxy-server=http://127.0.0.1:{}", local_addr.port()));
+                flags.push(format!(
+                    "--proxy-server=http://127.0.0.1:{}",
+                    local_addr.port()
+                ));
                 chrome_config.browser_flags = Some(flags);
             }
         }
@@ -95,5 +101,9 @@ impl IdentitySession {
     /// Get the identity.
     pub fn identity(&self) -> &Identity {
         &self.identity
+    }
+
+    pub async fn close(self) -> bool {
+        self.browser.close().await.map_err(|_| false).is_ok()
     }
 }
