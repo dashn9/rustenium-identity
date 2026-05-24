@@ -134,22 +134,24 @@ pub async fn apply_identity(
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
-    // Emulation.setDeviceMetricsOverride
-    let screen_width = (identity.screen.logical_width as f64 * identity.screen.density_pixel_ratio as f64) as i64;
-    let screen_height = (identity.screen.logical_height as f64 * identity.screen.density_pixel_ratio as f64) as i64;
-    let device_cmd = SetDeviceMetricsOverride::builder()
-        .width(identity.screen.logical_width as i64)
-        .height(identity.screen.logical_height as i64)
-        .device_scale_factor(identity.screen.density_pixel_ratio as f64)
-        .mobile(is_mobile)
-        .screen_width(screen_width)
-        .screen_height(screen_height)
-        .build()
-        .unwrap();
-    browser
-        .send_command(device_cmd.into())
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    // Emulation.setDeviceMetricsOverride — only spoof display dimensions for mobile
+    if is_mobile {
+        let screen_width = (identity.screen.logical_width as f64 * identity.screen.density_pixel_ratio as f64) as i64;
+        let screen_height = (identity.screen.logical_height as f64 * identity.screen.density_pixel_ratio as f64) as i64;
+        let device_cmd = SetDeviceMetricsOverride::builder()
+            .width(identity.screen.logical_width as i64)
+            .height(identity.screen.logical_height as i64)
+            .device_scale_factor(identity.screen.density_pixel_ratio as f64)
+            .mobile(true)
+            .screen_width(screen_width)
+            .screen_height(screen_height)
+            .build()
+            .unwrap();
+        browser
+            .send_command(device_cmd.into())
+            .await
+            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    }
 
     // Emulation.setTouchEmulationEnabled
     if identity.has_touch {

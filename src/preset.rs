@@ -13,7 +13,10 @@
 //! ```
 
 use crate::error::IdentityError;
-use crate::identity::{Browser, Gpu, Identity, IdentityCountryGeo, NavigatorPlatform, Os, PlatformInfo, ScreenResolution};
+use crate::identity::{
+    Browser, Gpu, Identity, IdentityCountryGeo, NavigatorPlatform, Os, PlatformInfo,
+    ScreenResolution,
+};
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -106,7 +109,7 @@ fn all() -> [Identity; 10] {
             platform: win_platform("15.0.0"),
             browser: Browser::Chrome,
             browser_version: vec![124, 0, 6367, 78],
-            screen: screen(1920, 1080, 1920, 1080, 1.0),
+            screen: screen(1280, 720, 1920, 1080, 1.0),
             hardware_concurrency: 16,
             memory: 16,
             gpu: nvidia_gpu("GeForce RTX 3080"),
@@ -114,7 +117,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(12),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 2 — Windows 10 / Edge / Desktop / Intel UHD 630
         Identity {
@@ -136,7 +139,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(5),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 3 — macOS Ventura / Safari / Desktop / Apple M2
         Identity {
@@ -158,7 +161,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-GB".into(), "en".into()],
             history_count: Some(20),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 4 — macOS Monterey / Chrome / Desktop / Apple M1
         Identity {
@@ -180,7 +183,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(7),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 5 — Ubuntu Linux / Chrome / Desktop / NVIDIA GTX 1650
         Identity {
@@ -202,7 +205,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(3),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 6 — Android / Chrome Mobile / Pixel 7 / Adreno 730
         Identity {
@@ -233,7 +236,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(2),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 7 — iOS / Safari Mobile / iPhone 15 / Apple GPU
         Identity {
@@ -260,7 +263,7 @@ fn all() -> [Identity; 10] {
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(4),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 8 — Windows 11 / Chrome / Laptop + touch / AMD Radeon RX 6600
         Identity {
@@ -282,7 +285,7 @@ fn all() -> [Identity; 10] {
             language: vec!["fr-FR".into(), "fr".into(), "en".into()],
             history_count: Some(9),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 9 — macOS Sonoma / Chrome / Desktop / Apple M3 Pro
         Identity {
@@ -304,7 +307,7 @@ fn all() -> [Identity; 10] {
             language: vec!["de-DE".into(), "de".into(), "en".into()],
             history_count: Some(15),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
         // 10 — Android / Chrome Mobile / Samsung Galaxy S23 / Xclipse 920
         Identity {
@@ -327,15 +330,15 @@ fn all() -> [Identity; 10] {
             hardware_concurrency: 8,
             memory: 8,
             gpu: Gpu {
-                vendor: "Samsung".into(),
-                webgl_renderer: "Xclipse 920".into(),
-                webgl_vendor: "Samsung".into(),
+                vendor: "Qualcomm".into(),
+                webgl_renderer: "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)".into(),
+                webgl_vendor: "Google Inc. (Qualcomm)".into(),
             },
             geo: IdentityCountryGeo::US,
             language: vec!["en-US".into(), "en".into()],
             history_count: Some(6),
             proxy: None,
-            timezone: None
+            timezone: None,
         },
     ]
 }

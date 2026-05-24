@@ -1,6 +1,6 @@
 [package]
 name = "rustenium-identity"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 description = "A versatile stealth overlay for rustenium"
 license = "GPL-3.0-or-later"
@@ -11,7 +11,7 @@ categories = ["emulators", "security", "config", "development-tools::testing", "
 keywords = ["stealth", "cdp", "bidi", "webdriver", "automation"]
 
 [dependencies]
-rustenium ="1.1.9"
+rustenium ="1.1.10"
 rustenium-cdp-definitions = "0.1.1"
 # rustenium = {path = "../rustenium/rustenium"}
 # rustenium-cdp-definitions = {path = "../rustenium/rustenium-cdp-definitions"}
