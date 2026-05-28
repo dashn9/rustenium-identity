@@ -7,8 +7,9 @@ use crate::ua;
 use rustenium::browsers::chrome::browser::ChromeBrowser;
 use rustenium::browsers::cdp_browser::CdpBrowser;
 use rustenium_cdp_definitions::browser_protocol::emulation::commands::{
-    SetDeviceMetricsOverride, SetHardwareConcurrencyOverride, SetLocaleOverride,
-    SetTimezoneOverride, SetTouchEmulationEnabled, SetUserAgentOverride,
+    SetDeviceMetricsOverride, SetEmitTouchEventsForMouse, SetEmitTouchEventsForMouseConfiguration,
+    SetHardwareConcurrencyOverride, SetLocaleOverride, SetTimezoneOverride,
+    SetTouchEmulationEnabled, SetUserAgentOverride,
 };
 use rustenium_cdp_definitions::browser_protocol::emulation::types::{
     UserAgentBrandVersion, UserAgentMetadata,
@@ -162,6 +163,24 @@ pub async fn apply_identity(
             .unwrap();
         browser
             .send_command(touch_cmd.into())
+            .await
+            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+
+        // Emulation.setEmitTouchEventsForMouse — translate the automation's mouse
+        // input into synthetic touch events so a touch device receives touchstart/
+        // move/end (as a real finger would) instead of mouse events.
+        let configuration = if is_mobile {
+            SetEmitTouchEventsForMouseConfiguration::Mobile
+        } else {
+            SetEmitTouchEventsForMouseConfiguration::Desktop
+        };
+        let emit_touch_cmd = SetEmitTouchEventsForMouse::builder()
+            .enabled(true)
+            .configuration(configuration)
+            .build()
+            .unwrap();
+        browser
+            .send_command(emit_touch_cmd.into())
             .await
             .map_err(|e| IdentityError::CdpError(e.to_string()))?;
     }
