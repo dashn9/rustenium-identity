@@ -15,8 +15,6 @@ pub fn build_stealth_script(identity: &Identity) -> String {
         .unwrap_or("en-US");
     let languages_json =
         serde_json::to_string(&identity.language).unwrap_or_else(|_| r#"["en-US"]"#.into());
-    let max_touch = if identity.has_touch { 5 } else { 0 };
-    let avail_height = identity.screen.logical_height.saturating_sub(40);
     let charging = !identity.has_battery || identity.has_mouse;
     let charging_time = if identity.has_battery { "Infinity" } else { "0" };
     let discharging_time = if identity.has_battery { "7200" } else { "Infinity" };
@@ -54,9 +52,6 @@ pub fn build_stealth_script(identity: &Identity) -> String {
         .replace("{{MEMORY}}", &identity.memory.to_string())
         .replace("{{LANGUAGES_JSON}}", &languages_json)
         .replace("{{LANGUAGE_0}}", lang0)
-        .replace("{{MAX_TOUCH_POINTS}}", &max_touch.to_string())
-        .replace("{{LOGICAL_WIDTH}}", &identity.screen.logical_width.to_string())
-        .replace("{{AVAIL_HEIGHT}}", &avail_height.to_string())
         .replace("{{WEBGL_VENDOR}}", &escape_js(&identity.gpu.webgl_vendor))
         .replace("{{WEBGL_RENDERER}}", &escape_js(&identity.gpu.webgl_renderer))
         .replace("{{HISTORY_BLOCK}}", &history_block)
@@ -66,7 +61,9 @@ pub fn build_stealth_script(identity: &Identity) -> String {
         .replace("{{BATTERY_PERCENTAGE}}", &battery_percentage.to_string())
         .replace("{{BROWSER_BLOCK}}", &browser_block);
 
-    format!("{}\n{}", PROPERTY_MODIFIER_JS, script)
+    // Wrap in an IIFE so PropertyModifier and the browser-block locals never
+    // become global lexical bindings (otherwise page scripts could detect them).
+    format!("(function() {{\n{}\n{}\n}})();", PROPERTY_MODIFIER_JS, script)
 }
 
 fn escape_js(s: &str) -> String {

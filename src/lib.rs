@@ -64,12 +64,17 @@ impl IdentitySession {
         chrome_config.enable_bidi = false;
         chrome_config.enable_cdp = true;
 
+        // Remove the `navigator.webdriver` tell at the source instead of patching it in JS.
+        let mut flags = chrome_config.browser_flags.take().unwrap_or_default();
+        flags.push("--disable-blink-features=AutomationControlled".to_string());
+        chrome_config.browser_flags = Some(flags);
+
         if let Some(ref proxy_url) = config.identity.proxy {
             if !proxy_url.is_empty() {
                 let local_addr = start_overlay(proxy_url)
                     .await
                     .map_err(|e| IdentityError::ProxyError(e.to_string()))?;
-                let mut flags = chrome_config.browser_flags.unwrap_or_default();
+                let mut flags = chrome_config.browser_flags.take().unwrap_or_default();
                 flags.push(format!(
                     "--proxy-server=http://127.0.0.1:{}",
                     local_addr.port()

@@ -1,28 +1,79 @@
 const PropertyModifier = {
-    originalDescriptors: new Map(),
     deletedProperties: new Map(),
+    nativeFunctions: new WeakMap(),
     originalGetOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
-    originalHasOwnProperty: Object.hasOwn,
+    originalGetOwnPropertyDescriptors: Object.getOwnPropertyDescriptors,
+    originalReflectGetOwnPropertyDescriptor: Reflect.getOwnPropertyDescriptor,
+    originalHasOwn: Object.hasOwn,
+    originalHasOwnProperty: Object.prototype.hasOwnProperty,
+    originalFunctionToString: Function.prototype.toString,
 
     init() {
-        Object.getOwnPropertyDescriptor = (obj, prop) => {
-            const deletedProps = this.deletedProperties.get(obj);
-            if (deletedProps && deletedProps.has(prop)) {
-                return undefined;
-            }
-            const protoDescriptors = this.originalDescriptors.get(obj);
-            if (protoDescriptors && prop in protoDescriptors) {
-                return protoDescriptors[prop];
-            }
-            return this.originalGetOwnPropertyDescriptor.call(Object, obj, prop);
+        const self = this;
+
+        const isDeleted = (obj, prop) => {
+            const d = self.deletedProperties.get(obj);
+            return d ? d.has(prop) : false;
         };
-        Object.hasOwn = (obj, prop) => {
-            const deletedProps = this.deletedProperties.get(obj);
-            if (deletedProps && deletedProps.has(prop)) {
-                return false;
-            }
-            return this.originalHasOwnProperty.call(Object, obj, prop);
+
+        // Make every spoofed getter and patched method report native source.
+        // Without this, fn.toString() returns the injected JS and is trivially detectable.
+        const toStringProxy = new Proxy(this.originalFunctionToString, {
+            apply(target, thisArg, args) {
+                const name = self.nativeFunctions.get(thisArg);
+                if (name !== undefined) {
+                    return "function " + name + "() { [native code] }";
+                }
+                return Reflect.apply(target, thisArg, args);
+            },
+        });
+        Function.prototype.toString = toStringProxy;
+        self.markNative(toStringProxy, "toString");
+
+        const getOwnPropertyDescriptor = function getOwnPropertyDescriptor(obj, prop) {
+            if (isDeleted(obj, prop)) return undefined;
+            return self.originalGetOwnPropertyDescriptor.call(Object, obj, prop);
         };
+        Object.getOwnPropertyDescriptor = getOwnPropertyDescriptor;
+        self.markNative(getOwnPropertyDescriptor, "getOwnPropertyDescriptor");
+
+        const reflectGetOwnPropertyDescriptor = function getOwnPropertyDescriptor(obj, prop) {
+            if (isDeleted(obj, prop)) return undefined;
+            return self.originalReflectGetOwnPropertyDescriptor.call(Reflect, obj, prop);
+        };
+        Reflect.getOwnPropertyDescriptor = reflectGetOwnPropertyDescriptor;
+        self.markNative(reflectGetOwnPropertyDescriptor, "getOwnPropertyDescriptor");
+
+        const getOwnPropertyDescriptors = function getOwnPropertyDescriptors(obj) {
+            const result = self.originalGetOwnPropertyDescriptors.call(Object, obj);
+            const d = self.deletedProperties.get(obj);
+            if (d) {
+                d.forEach((prop) => { delete result[prop]; });
+            }
+            return result;
+        };
+        Object.getOwnPropertyDescriptors = getOwnPropertyDescriptors;
+        self.markNative(getOwnPropertyDescriptors, "getOwnPropertyDescriptors");
+
+        const hasOwn = function hasOwn(obj, prop) {
+            if (isDeleted(obj, prop)) return false;
+            return self.originalHasOwn.call(Object, obj, prop);
+        };
+        Object.hasOwn = hasOwn;
+        self.markNative(hasOwn, "hasOwn");
+
+        const hasOwnProperty = function hasOwnProperty(prop) {
+            if (isDeleted(this, prop)) return false;
+            return self.originalHasOwnProperty.call(this, prop);
+        };
+        Object.prototype.hasOwnProperty = hasOwnProperty;
+        self.markNative(hasOwnProperty, "hasOwnProperty");
+    },
+
+    /// Register a function so Function.prototype.toString reports it as native.
+    markNative(fn, name) {
+        this.nativeFunctions.set(fn, name);
+        return fn;
     },
 
     spoofProperty(obj, propertyName, value) {
@@ -30,15 +81,14 @@ const PropertyModifier = {
             this.removeProperty(obj, propertyName);
             return;
         }
-        if (!this.originalDescriptors.has(obj)) {
-            this.originalDescriptors.set(obj, {});
-        }
-        const protoDescriptors = this.originalDescriptors.get(obj);
-        if (!protoDescriptors[propertyName]) {
-            protoDescriptors[propertyName] = this.originalGetOwnPropertyDescriptor.call(Object, obj, propertyName);
-        }
+        const original = this.originalGetOwnPropertyDescriptor.call(Object, obj, propertyName);
+        const getter = function () { return value; };
+        Object.defineProperty(getter, "name", { value: "get " + propertyName, configurable: true });
+        this.markNative(getter, "get " + propertyName);
         Object.defineProperty(obj, propertyName, {
-            get() { return value; },
+            get: getter,
+            set: undefined,
+            enumerable: original ? original.enumerable : true,
             configurable: true,
         });
     },
