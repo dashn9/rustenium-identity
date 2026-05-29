@@ -2,6 +2,7 @@ use crate::identity::{Browser, Identity, Os};
 
 const PROPERTY_MODIFIER_JS: &str = include_str!("../../js/property_modifier.js");
 const MAIN_WORLD_JS: &str = include_str!("../../js/main_world.js");
+const HARDWARE_JS: &str = include_str!("../../js/hardware.js");
 const BROWSER_CHROME_JS: &str = include_str!("../../js/browser_chrome.js");
 const BROWSER_SAFARI_JS: &str = include_str!("../../js/browser_safari.js");
 const BROWSER_EDGE_JS: &str = include_str!("../../js/browser_edge.js");
@@ -61,9 +62,41 @@ pub fn build_stealth_script(identity: &Identity) -> String {
         .replace("{{BATTERY_PERCENTAGE}}", &battery_percentage.to_string())
         .replace("{{BROWSER_BLOCK}}", &browser_block);
 
+    // Deterministic per-identity seed: keeps the hardware fingerprints
+    // (canvas/audio/WebGL/text) stable across sessions and distinct per persona.
+    let hardware = HARDWARE_JS.replace("{{FP_SEED}}", &fingerprint_seed(identity).to_string());
+
     // Wrap in an IIFE so PropertyModifier and the browser-block locals never
     // become global lexical bindings (otherwise page scripts could detect them).
-    format!("(function() {{\n{}\n{}\n}})();", PROPERTY_MODIFIER_JS, script)
+    format!(
+        "(function() {{\n{}\n{}\n{}\n}})();",
+        PROPERTY_MODIFIER_JS, script, hardware
+    )
+}
+
+/// Derive a stable u32 seed from identity fields that define the device. Same
+/// persona → same seed → same hardware fingerprints; different persona → different.
+fn fingerprint_seed(identity: &Identity) -> u32 {
+    let material = format!(
+        "{:?}|{}|{}|{}|{}|{}x{}|{}|{}|{}",
+        identity.os,
+        identity.os_version,
+        identity.gpu.webgl_vendor,
+        identity.gpu.webgl_renderer,
+        identity.id.unwrap_or(0),
+        identity.screen.original_width,
+        identity.screen.original_height,
+        identity.hardware_concurrency,
+        identity.memory,
+        identity.platform.navigator_platform.as_str(),
+    );
+    // FNV-1a (32-bit).
+    let mut h: u32 = 0x811c_9dc5;
+    for b in material.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
 }
 
 fn escape_js(s: &str) -> String {

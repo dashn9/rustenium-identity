@@ -9,11 +9,14 @@ A Rust crate that transforms a raw CDP browser session into a fully-personified 
 - **CDP emulation overrides**: screen metrics, locale, timezone, touch, hardware concurrency
 - **Client Hints** (Sec-CH-UA) for Chrome/Edge with platform-specific grease brands
 - **JS stealth injection** via `Page.addScriptToEvaluateOnNewDocument` (runs before page JS):
-  - Navigator properties (platform, hardwareConcurrency, deviceMemory, languages, maxTouchPoints, webdriver)
+  - Navigator properties (platform, hardwareConcurrency, deviceMemory, languages, webdriver)
   - WebGL parameter spoofing (vendor/renderer)
   - Battery status with randomized percentage
   - History count manipulation
   - Browser-specific overrides (Chrome plugins, Safari vendor, Edge plugins)
+- **Hardware fingerprint protection** (deterministic, seeded per-identity so a persona is
+  stable across sessions): sub-perceptual canvas/WebGL-readPixels pixel noise, AudioContext
+  float noise, and text-metric (font) perturbation
 - **Timezone resolution**: explicit value or auto-fetch from ip-api.com via proxy
 - **Runtime GPU update** via `Runtime.evaluate`
 - **Optional BSON** deserialization behind `bson` feature flag
@@ -102,8 +105,9 @@ src/
   tz.rs           - Timezone resolution
   error.rs        - Error types
 js/
-  property_modifier.js  - Stealthy property spoofing utility
+  property_modifier.js  - Stealthy property spoofing utility + toString cloak
   main_world.js         - Main stealth script (templated)
+  hardware.js           - Hardware fingerprint protection (canvas/audio/WebGL/fonts), seeded
   browser_chrome.js     - Chrome-specific overrides
   browser_safari.js     - Safari-specific overrides
   browser_edge.js       - Edge-specific overrides
