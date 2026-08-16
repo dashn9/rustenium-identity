@@ -3,6 +3,8 @@ use crate::identity::{Browser, Identity, Os};
 const PROPERTY_MODIFIER_JS: &str = include_str!("../../js/property_modifier.js");
 const MAIN_WORLD_JS: &str = include_str!("../../js/main_world.js");
 const HARDWARE_JS: &str = include_str!("../../js/hardware.js");
+const WORKER_SCOPE_JS: &str = include_str!("../../js/worker_scope.js");
+const WORKER_HOOK_JS: &str = include_str!("../../js/worker_hook.js");
 const BROWSER_CHROME_JS: &str = include_str!("../../js/browser_chrome.js");
 const BROWSER_SAFARI_JS: &str = include_str!("../../js/browser_safari.js");
 const BROWSER_EDGE_JS: &str = include_str!("../../js/browser_edge.js");
@@ -47,14 +49,25 @@ pub fn build_stealth_script(identity: &Identity) -> String {
         }
     };
 
-    let script = MAIN_WORLD_JS
-        .replace("{{NAVIGATOR_PLATFORM}}", identity.platform.navigator_platform.as_str())
-        .replace("{{HARDWARE_CONCURRENCY}}", &identity.hardware_concurrency.to_string())
-        .replace("{{MEMORY}}", &identity.memory.to_string())
-        .replace("{{LANGUAGES_JSON}}", &languages_json)
-        .replace("{{LANGUAGE_0}}", lang0)
-        .replace("{{WEBGL_VENDOR}}", &escape_js(&identity.gpu.webgl_vendor))
-        .replace("{{WEBGL_RENDERER}}", &escape_js(&identity.gpu.webgl_renderer))
+    // Substitutions shared by the main-world and worker-scope templates. The two
+    // must agree exactly — a value that differs between the page and a worker is
+    // trivially detectable by comparing them.
+    let shared: [(&str, String); 8] = [
+        ("{{NAVIGATOR_PLATFORM}}", escape_js(identity.platform.navigator_platform.as_str())),
+        ("{{HARDWARE_CONCURRENCY}}", identity.hardware_concurrency.to_string()),
+        ("{{MEMORY}}", identity.memory.to_string()),
+        ("{{LANGUAGES_JSON}}", languages_json),
+        ("{{LANGUAGE_0}}", escape_js(lang0)),
+        ("{{WEBGL_VENDOR}}", escape_js(&identity.gpu.webgl_vendor)),
+        ("{{WEBGL_RENDERER}}", escape_js(&identity.gpu.webgl_renderer)),
+        // Empty on failure; worker_scope.js then leaves the native UA in place.
+        ("{{USER_AGENT}}", crate::ua::build_user_agent(identity).map(|s| escape_js(&s)).unwrap_or_default()),
+    ];
+    let apply = |src: &str| {
+        shared.iter().fold(src.to_string(), |acc, (key, val)| acc.replace(key, val))
+    };
+
+    let script = apply(MAIN_WORLD_JS)
         .replace("{{HISTORY_BLOCK}}", &history_block)
         .replace("{{CHARGING}}", &charging.to_string())
         .replace("{{CHARGING_TIME}}", charging_time)
@@ -66,11 +79,21 @@ pub fn build_stealth_script(identity: &Identity) -> String {
     // (canvas/audio/WebGL/text) stable across sessions and distinct per persona.
     let hardware = HARDWARE_JS.replace("{{FP_SEED}}", &fingerprint_seed(identity).to_string());
 
+    // Document-level injection never reaches worker realms, so the worker payload
+    // is embedded as a string and prepended to each worker at construction time.
+    // It carries its own copy of PropertyModifier — separate realm, separate
+    // intrinsics to patch.
+    let worker_scope = format!("{}\n{}", PROPERTY_MODIFIER_JS, apply(WORKER_SCOPE_JS));
+    let worker_hook = apply(WORKER_HOOK_JS).replace(
+        "{{WORKER_SCOPE_SRC}}",
+        &serde_json::to_string(&worker_scope).unwrap_or_else(|_| "\"\"".into()),
+    );
+
     // Wrap in an IIFE so PropertyModifier and the browser-block locals never
     // become global lexical bindings (otherwise page scripts could detect them).
     format!(
-        "(function() {{\n{}\n{}\n{}\n}})();",
-        PROPERTY_MODIFIER_JS, script, hardware
+        "(function() {{\n{}\n{}\n{}\n{}\n}})();",
+        PROPERTY_MODIFIER_JS, script, hardware, worker_hook
     )
 }
 
