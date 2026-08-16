@@ -19,8 +19,6 @@
     return (h ^ (h >>> 16)) >>> 0;
   }
   function fpRand(n) { return fpHash(n) / 4294967296; }   // [0,1)
-  function fpSign(n) { return (fpHash(n) & 1) ? 1 : -1; }
-  function clamp8(v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
   function strHash(s) {
     var h = 0x811c9dc5 >>> 0;
     for (var i = 0; i < s.length; i++) { h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; }
@@ -42,8 +40,19 @@
   //
   // The comparison uses the ORIGINAL neighbour value (tracked in prev*), not the
   // possibly-already-noised buffer, so the result is independent of scan order.
+  // Canvases too small to carry hardware entropy are left untouched.
+  //
+  // Detectors use a tiny fixed render (a 2x2 with an antialiased arc) precisely
+  // BECAUSE it is low entropy — the result is identical on every machine of a
+  // given engine, which is what makes a known-good lookup table possible. Noising
+  // it therefore cannot help unlinkability, and can only move the value off the
+  // table, which is itself the signal. The real fingerprint lives in large text
+  // and emoji renders, which are well above this threshold.
+  var MIN_ENTROPY_PIXELS = 16 * 16;
+
   function perturbImage(data, width, height) {
     if (!width || !height) return;
+    if (width * height < MIN_ENTROPY_PIXELS) return;
     for (var y = 0; y < height; y++) {
       var pr = -1, pg = -1, pb = -1, pa = -1;
       for (var x = 0; x < width; x++) {
@@ -220,6 +229,12 @@
   }
   if (typeof AnalyserNode !== 'undefined') {
     hook(AnalyserNode.prototype, 'getFloatFrequencyData', function (orig) {
+      // Load-bearing beyond its own entropy: detectors key a known-good table on
+      // (compressorGainReduction, floatFrequencyDataSum, floatTimeDomainDataSum)
+      // and compare the expected channel sum. Perturbing the frequency sum makes
+      // that lookup miss entirely, so no expectation is asserted. Remove this hook
+      // and the pattern becomes known again — at which point the noised channel
+      // sum WILL mismatch and audio gets flagged.
       return function getFloatFrequencyData(array) {
         orig.apply(this, arguments);
         try {
