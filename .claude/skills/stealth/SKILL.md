@@ -96,8 +96,15 @@ Current approach, and why:
   values and is then rendered as a character-level diff against the nearest one. The
   table is small *because* audio carries little entropy, so noising buys almost no
   unlinkability while making the value visibly non-standard. Snapping to a *different*
-  known sum would give both, but `includes()` compares floats exactly and scaling a
-  buffer cannot reliably land a `reduce()` on a specific float.
+  known sum from the same group would in principle give both — differing from this
+  machine while still reporting a value real hardware reports. **Attempted and
+  measured: not achievable.** `includes()` compares floats exactly, and samples are
+  `Float32Array` while the sum accumulates in float64. The smallest sample in the
+  summed range is ~`7.86e-5`, whose float32 ulp moves the total by ~`9.4e-12`; the
+  float64 ulp at a sum of ~124 is ~`1.4e-14`. The finest available nudge is ~660x
+  too coarse, and a best effort landed ~`9e-9` away. Manufacturing a tiny sample to
+  gain resolution would plant a value three orders of magnitude out of family purely
+  to satisfy one reader's arithmetic. Do not retry this.
 - **DOMRect: do not noise it at all.** `right - left == width` is asserted under
   exact equality, and float subtraction is not associative, so it cannot be
   satisfied. Rect entropy belongs at the browser layer (DPR/zoom/fonts).
