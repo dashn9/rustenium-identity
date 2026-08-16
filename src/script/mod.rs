@@ -76,7 +76,8 @@ pub fn build_stealth_script(identity: &Identity) -> String {
 
 /// Derive a stable u32 seed from identity fields that define the device. Same
 /// persona → same seed → same hardware fingerprints; different persona → different.
-fn fingerprint_seed(identity: &Identity) -> u32 {
+/// Also reused by `launch` to key a persistent Chrome profile per identity.
+pub(crate) fn fingerprint_seed(identity: &Identity) -> u32 {
     let material = format!(
         "{:?}|{}|{}|{}|{}|{}x{}|{}|{}|{}",
         identity.os,

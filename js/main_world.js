@@ -12,18 +12,30 @@ PropertyModifier.spoofProperty(Navigator.prototype, 'deviceMemory', {{MEMORY}});
 PropertyModifier.spoofProperty(Navigator.prototype, 'languages', {{LANGUAGES_JSON}});
 PropertyModifier.spoofProperty(Navigator.prototype, 'language', "{{LANGUAGE_0}}");
 
-// WebGL parameter spoofing
+// WebGL parameter spoofing.
+// UNMASKED_VENDOR_WEBGL (37445) / UNMASKED_RENDERER_WEBGL (37446) are only exposed
+// once a context calls getExtension('WEBGL_debug_renderer_info'); querying them
+// before that returns null on real Chrome. So we delegate to the original first
+// and only substitute when it returns a real value — that way the classic probe
+// ("read 37445 without enabling the extension") sees the same null a real browser
+// would, instead of a GPU string that gives the spoof away.
 (function() {
-  var webglParam37445 = "{{WEBGL_VENDOR}}";
-  var webglParam37446 = "{{WEBGL_RENDERER}}";
+  var webglVendor = "{{WEBGL_VENDOR}}";
+  var webglRenderer = "{{WEBGL_RENDERER}}";
 
   var webglParameterSpoof = function(target) {
-    if (typeof target === 'undefined') return;
+    if (typeof target === 'undefined' || !target) return;
     var proto = target.prototype;
     var original = proto.getParameter;
+    if (typeof original !== 'function') return;
     var getParameter = function getParameter(parameter) {
-      if (parameter === 37445) return webglParam37445;
-      if (parameter === 37446) return webglParam37446;
+      if (parameter === 37445 || parameter === 37446) {
+        var real = original.apply(this, arguments);
+        // Mirror native behaviour exactly (incl. null + any GL error state) when
+        // the debug extension isn't active; only mask a genuinely exposed value.
+        if (real === null || real === undefined) return real;
+        return parameter === 37445 ? webglVendor : webglRenderer;
+      }
       return original.apply(this, arguments);
     };
     PropertyModifier.markNative(getParameter, 'getParameter');
@@ -34,7 +46,7 @@ PropertyModifier.spoofProperty(Navigator.prototype, 'language', "{{LANGUAGE_0}}"
       configurable: true,
     });
   };
-  webglParameterSpoof(WebGLRenderingContext);
+  webglParameterSpoof(typeof WebGLRenderingContext !== 'undefined' ? WebGLRenderingContext : undefined);
   webglParameterSpoof(typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext : undefined);
 })();
 
