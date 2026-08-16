@@ -118,8 +118,26 @@ pub async fn apply_identity(
         ua_builder = ua_builder.user_agent_metadata(metadata.clone());
     }
     let ua_cmd = ua_builder.build().unwrap();
+
+    // `uaFullVersion` has no non-deprecated way to be set. Chrome derives it from
+    // the legacy scalar `fullVersion`, not from `fullVersionList`, and CDP dropped
+    // that field from the published protocol — so the generated UserAgentMetadata
+    // cannot express it and Chrome falls back to the *real* browser version. Left
+    // alone, getHighEntropyValues(['uaFullVersion']) reports the host's Chrome next
+    // to the persona's everywhere else.
+    //
+    // Measured: the browser still honours the field, so send it alongside.
+    let full_version = identity
+        .browser_version
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    let ua_extensions = serde_json::json!({
+        "userAgentMetadata": { "fullVersion": full_version }
+    });
     browser
-        .send_command(ua_cmd.into())
+        .send_command_extended(ua_cmd.into(), ua_extensions.clone())
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -131,8 +149,10 @@ pub async fn apply_identity(
         net_builder = net_builder.user_agent_metadata(metadata.clone());
     }
     let net_ua_cmd = net_builder.build().unwrap();
+    // Carries its own copy of the metadata, so it needs the same extension —
+    // otherwise it lands second and resets `fullVersion` to the real version.
     browser
-        .send_command(net_ua_cmd.into())
+        .send_command_extended(net_ua_cmd.into(), ua_extensions.clone())
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 

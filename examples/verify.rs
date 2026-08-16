@@ -64,8 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .filter(([,c]) => c).map(([n,c]) => n+'='+c);
         return 'stealth=' + pct('.stealth-rating') + ' headless=' + pct('.headless-rating')
              + ' hashes=' + document.querySelectorAll('span.hash').length
-             + ' flagged=' + (flagged.join(',') || 'NONE')
-             + ' errs=' + ((window.__errs||[]).slice(0,2).join(';') || 'none');
+             + ' flagged=' + (flagged.join(',') || 'NONE');
     })()"#;
 
     match session.browser_mut().evaluate_script(expr, false).await {

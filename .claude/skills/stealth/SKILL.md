@@ -150,6 +150,15 @@ serialises every attaching target behind every other one (including extensions a
 browser UI), the frozen worker blows the page's timeout, and the page reports it as
 *blocked* — which looks like a spoofing failure but is a latency failure.
 
+**`uaFullVersion` needs the deprecated `fullVersion` field.** Nothing else feeds it —
+not `fullVersionList` — and unset, the browser answers `getHighEntropyValues` with its
+*own* real version next to the persona's everywhere else. The generator drops
+deprecated properties, so use `send_command_extended` to merge
+`{"userAgentMetadata": {"fullVersion": "..."}}` into the params. Send it on
+**both** `Emulation.setUserAgentOverride` and `Network.setUserAgentOverride`: the
+second carries its own copy of the metadata and lands last, so without the extension
+it resets what the first set.
+
 Overrides (`Emulation.setUserAgentOverride`, `setTimezoneOverride`,
 `setLocaleOverride`, `setHardwareConcurrencyOverride`, `Network.setUserAgentOverride`)
 configure a *session*. rustenium replicates them to every target automatically via
