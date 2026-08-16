@@ -19,6 +19,7 @@ use rustenium_cdp_definitions::browser_protocol::page::commands::{
     AddScriptToEvaluateOnNewDocument, AddScriptToEvaluateOnNewDocumentMethod,
     AddScriptToEvaluateOnNewDocumentParams,
 };
+use rustenium_cdp_definitions::js_protocol::runtime::command_builders::EvaluateBuilder as RuntimeEvaluateBuilder;
 
 /// Build UserAgentMetadata (Client Hints) for Chrome/Edge identities.
 fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
@@ -214,14 +215,75 @@ pub async fn apply_identity(
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
-    // Page.addScriptToEvaluateOnNewDocument — stealth bootstrap
+    // Page.addScriptToEvaluateOnNewDocument — stealth bootstrap for this page.
     let stealth_script = script::build_stealth_script(identity);
     let cmd = AddScriptToEvaluateOnNewDocument {
         method: AddScriptToEvaluateOnNewDocumentMethod::AddScriptToEvaluateOnNewDocument,
-        params: AddScriptToEvaluateOnNewDocumentParams::new(stealth_script),
+        params: AddScriptToEvaluateOnNewDocumentParams::new(stealth_script.clone()),
     };
     browser
         .send_command(cmd.into())
+        .await
+        .map_err(|e| IdentityError::InjectionError(e.to_string()))?;
+
+    // The call above only covers the target we are attached to. Workers and
+    // cross-origin iframes are separate targets with their own realms, so they
+    // would otherwise report the host's real values while the page reports the
+    // persona — and comparing the two is a one-line detection.
+    //
+    // Auto-attach hands us each sub-target frozen before its first statement,
+    // which is the only point where the script can be installed without the
+    // target's own code being able to observe it arriving. The adapter re-arms
+    // auto-attach and resumes the target for us.
+    // Worker scope has no window/document and its navigator interface is
+    // WorkerNavigator, so the main-world script throws on its first statement
+    // there. Each target type gets the script written for its realm.
+    let page_script = std::sync::Arc::new(stealth_script);
+    let worker_script = std::sync::Arc::new(script::build_worker_script(identity));
+    browser
+        .adapter_mut()
+        .auto_attach_targets(move |session, params| {
+            let page_script = page_script.clone();
+            let worker_script = worker_script.clone();
+            async move {
+                let session_id = Some(params.session_id.as_ref().to_string());
+                let target_type = params.target_info.r#type.as_str();
+                let mut session = session.lock().await;
+
+                let result = match target_type {
+                    // Persists across navigations, which matters because the
+                    // target has not navigated yet.
+                    "page" | "iframe" => {
+                        let cmd = AddScriptToEvaluateOnNewDocument {
+                            method:
+                                AddScriptToEvaluateOnNewDocumentMethod::AddScriptToEvaluateOnNewDocument,
+                            params: AddScriptToEvaluateOnNewDocumentParams::new(
+                                page_script.as_str().to_owned(),
+                            ),
+                        };
+                        session.send_to(cmd, session_id).await.map(|_| ())
+                    }
+                    // A worker has a single script lifetime, so evaluating once
+                    // while it is frozen covers it entirely.
+                    "worker" | "service_worker" | "shared_worker" => {
+                        let cmd = RuntimeEvaluateBuilder::default()
+                            .expression(worker_script.as_str().to_owned())
+                            .build()
+                            .unwrap();
+                        session.send_to(cmd, session_id).await.map(|_| ())
+                    }
+                    _ => Ok(()),
+                };
+
+                if let Err(e) = result {
+                    tracing::warn!(
+                        target_type = target_type,
+                        "failed to inject identity into sub-target: {}",
+                        e
+                    );
+                }
+            }
+        })
         .await
         .map_err(|e| IdentityError::InjectionError(e.to_string()))?;
 

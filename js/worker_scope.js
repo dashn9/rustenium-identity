@@ -43,17 +43,9 @@ if (typeof WorkerNavigator !== 'undefined') {
   hook(typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext : null);
 })();
 
-// ---- WorkerLocation ----
-// We boot the worker from a blob: URL so we can prepend this file, which would
-// otherwise leave self.location pointing at the blob. Auditors check that
-// location.pathname still looks like the script they asked for and that href ends
-// with pathname, so report the original URL's components instead.
-(function () {
-  if (typeof WorkerLocation === 'undefined') return;
-  var u;
-  try { u = new URL(__url); } catch (e) { return; }
-  var keys = ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'];
-  for (var i = 0; i < keys.length; i++) {
-    PropertyModifier.spoofProperty(WorkerLocation.prototype, keys[i], u[keys[i]]);
-  }
-})();
+// NOTE: no WorkerLocation spoof here.
+// An earlier version re-hosted workers from a blob: URL in order to prepend this
+// file, which moved self.location to the blob and had to be papered over. This
+// script is now delivered by CDP — auto-attach freezes the worker before its first
+// statement and we Runtime.evaluate into it — so the worker loads from its real
+// URL and location is genuinely correct. Nothing to hide.
