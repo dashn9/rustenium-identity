@@ -73,10 +73,11 @@ one-line probes:
 - A solid `fillRect` reads back **perfectly uniform**.
 - An untouched canvas reads back **all zero**; after `clearRect`, `Math.max(...data)`
   must be `0`.
-- A **silent** audio buffer stays silent.
-- A buffer the **page wrote** reads back byte-exact — a standard trap writes a known
-  constant and requires every sample to match.
-- `getChannelData` and `copyFromChannel` agree.
+- A **silent** audio buffer stays silent, a buffer the **page wrote** reads back
+  byte-exact (a standard trap writes a known constant and requires every sample to
+  match), and `getChannelData` agrees with `copyFromChannel`. These are why audio
+  noise, if ever reintroduced, must be multiplicative and confined to buffers from
+  `startRendering()`.
 - A PNG round-trip is lossless, so encode→decode→read must equal a direct read.
 
 Current approach, and why:
@@ -89,8 +90,14 @@ Current approach, and why:
   antialiased arc) *because it is low entropy* — identical on every machine of an
   engine, which is what makes a known-good lookup table possible. Noising it cannot
   help unlinkability and can only move you off the table.
-- **Audio:** multiplicative (so exact zeros stay zero), and only on buffers from
-  `startRendering()` — never page-authored ones.
+- **Audio: do not noise it at all.** Detectors hold a table of known-good channel
+  sums per compressor gain, and ordinary hardware already lands in it (measured:
+  `124.04347527516074`, one of 14 for its gain). Any perturbation falls between known
+  values and is then rendered as a character-level diff against the nearest one. The
+  table is small *because* audio carries little entropy, so noising buys almost no
+  unlinkability while making the value visibly non-standard. Snapping to a *different*
+  known sum would give both, but `includes()` compares floats exactly and scaling a
+  buffer cannot reliably land a `reduce()` on a specific float.
 - **DOMRect: do not noise it at all.** `right - left == width` is asserted under
   exact equality, and float subtraction is not associative, so it cannot be
   satisfied. Rect entropy belongs at the browser layer (DPR/zoom/fonts).

@@ -1,13 +1,17 @@
 // ---- Hardware fingerprint protection (deterministic, identity-seeded) ----
 // Every value below is a pure function of (FP_SEED, sample index), so a persona's
-// canvas/audio/text hashes are stable across sessions AND identical when a page
+// canvas and text metrics are stable across sessions AND identical when a page
 // renders the same thing twice (FP libs compare two passes) — while differing
-// from the host machine's real hardware output and across identities.
+// from the host machine's real output and across identities.
 //
 // Every hook goes through PropertyModifier.spoofMethod so the replacement keeps a
-// native shape; these exact methods (getImageData, toDataURL, toBlob, getChannelData,
-// measureText, getBoundingClientRect, readPixels) are the ones prototype auditors
-// hash to attribute a fingerprint to a specific stealth tool.
+// native shape; these exact methods (getImageData, toDataURL, toBlob, readPixels,
+// measureText) are the ones prototype auditors hash to attribute a fingerprint to
+// a specific tool.
+//
+// Two surfaces are deliberately left alone, each documented at its former site:
+// audio, and element geometry. Both are checked against exact known-good values,
+// so perturbing them is visible without buying meaningful unlinkability.
 (function () {
   var FP_SEED = ({{FP_SEED}}) >>> 0;
 
@@ -167,86 +171,26 @@
   hookReadPixels(typeof WebGLRenderingContext !== 'undefined' ? WebGLRenderingContext : null);
   hookReadPixels(typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext : null);
 
-  // ---- AudioContext ----
-  if (typeof AudioBuffer !== 'undefined') {
-    var noisedBuffers = new WeakSet();
-    // Only buffers produced BY the audio engine get noised. A buffer the page
-    // allocated and wrote itself must read back byte-exact: the standard trap
-    // writes a known constant into an AudioBuffer and requires every sample to
-    // come back equal, so perturbing page-authored data both fails that check
-    // outright and corrupts data the page owns. Rendered output is the actual
-    // fingerprint surface anyway.
-    var renderedBuffers = new WeakSet();
-    var origGetChannelData = AudioBuffer.prototype.getChannelData;
-
-    if (typeof OfflineAudioContext !== 'undefined') {
-      hook(OfflineAudioContext.prototype, 'startRendering', function (orig) {
-        return function startRendering() {
-          var result = orig.apply(this, arguments);
-          try {
-            if (result && typeof result.then === 'function') {
-              return result.then(function (buffer) {
-                try { renderedBuffers.add(buffer); } catch (e) {}
-                return buffer;
-              });
-            }
-          } catch (e) {}
-          return result;
-        };
-      });
-    }
-    // Scale each sample rather than offsetting it. A relative perturbation leaves
-    // exact zeros exactly zero, so a silent buffer still reads back silent — an
-    // all-zero buffer coming back full of ~1e-8 values is an unmistakable tell.
-    // getChannelData hands back the live array, so noising in place once keeps
-    // repeat reads consistent and stops the noise compounding.
-    var noiseChannels = function (buffer) {
-      if (!renderedBuffers.has(buffer)) return;
-      for (var ch = 0; ch < buffer.numberOfChannels; ch++) {
-        var data = origGetChannelData.call(buffer, ch);
-        if (noisedBuffers.has(data)) continue;
-        for (var i = 0; i < data.length; i++) {
-          if (data[i] !== 0) data[i] = data[i] * (1 + (fpRand(i) - 0.5) * 1e-5);
-        }
-        noisedBuffers.add(data);
-      }
-    };
-    hook(AudioBuffer.prototype, 'getChannelData', function (orig) {
-      return function getChannelData() {
-        try { noiseChannels(this); } catch (e) {}
-        return orig.apply(this, arguments);
-      };
-    });
-    // copyFromChannel reads the internal buffer directly. Without this it returns
-    // clean samples while getChannelData returns noised ones, and comparing the
-    // two is a standard probe.
-    hook(AudioBuffer.prototype, 'copyFromChannel', function (orig) {
-      return function copyFromChannel() {
-        try { noiseChannels(this); } catch (e) {}
-        return orig.apply(this, arguments);
-      };
-    });
-  }
-  if (typeof AnalyserNode !== 'undefined') {
-    hook(AnalyserNode.prototype, 'getFloatFrequencyData', function (orig) {
-      // Load-bearing beyond its own entropy: detectors key a known-good table on
-      // (compressorGainReduction, floatFrequencyDataSum, floatTimeDomainDataSum)
-      // and compare the expected channel sum. Perturbing the frequency sum makes
-      // that lookup miss entirely, so no expectation is asserted. Remove this hook
-      // and the pattern becomes known again — at which point the noised channel
-      // sum WILL mismatch and audio gets flagged.
-      return function getFloatFrequencyData(array) {
-        orig.apply(this, arguments);
-        try {
-          // These are dB values; silence reads back as -Infinity, which must be
-          // left alone rather than turned into a finite number.
-          for (var i = 0; i < array.length; i++) {
-            if (isFinite(array[i])) array[i] = array[i] + (fpRand(i) - 0.5) * 1e-4;
-          }
-        } catch (e) {}
-      };
-    });
-  }
+  // ---- AudioContext: deliberately NOT spoofed ----
+  // Removed after measurement. Detectors hold a table of known-good channel sums
+  // per compressor gain, and this machine's natural sum is already in it
+  // (124.04347527516074, one of 14 for its gain). Any perturbation lands between
+  // known values, and the value is then rendered as a character-level diff against
+  // the nearest one — the divergence is displayed digit by digit.
+  //
+  // The table is small precisely because audio carries little entropy: a handful of
+  // legitimate sums covers every machine on an engine. So noising it buys almost no
+  // unlinkability while making the value visibly non-standard, which is the same
+  // trade the low-entropy canvas skip refuses.
+  //
+  // Snapping to a *different* known sum would in principle give both — differing
+  // from the host while staying in the table — but `includes()` compares floats
+  // exactly, and scaling a buffer cannot reliably land a reduce() on a specific
+  // float. Not worth the fragility.
+  //
+  // Removing the hooks also removes what they dragged in: the rendered-buffer
+  // WeakSet, the startRendering hook, and the copyFromChannel hook that existed
+  // only to stay consistent with the noise.
 
   // ---- Text metrics (font fingerprint) ----
   // Perturbs absolute text metrics so metric-hash fingerprints differ from the host.
