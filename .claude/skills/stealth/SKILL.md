@@ -102,9 +102,19 @@ Current approach, and why:
   `Float32Array` while the sum accumulates in float64. The smallest sample in the
   summed range is ~`7.86e-5`, whose float32 ulp moves the total by ~`9.4e-12`; the
   float64 ulp at a sum of ~124 is ~`1.4e-14`. The finest available nudge is ~660x
-  too coarse, and a best effort landed ~`9e-9` away. Manufacturing a tiny sample to
-  gain resolution would plant a value three orders of magnitude out of family purely
-  to satisfy one reader's arithmetic. Do not retry this.
+  too coarse, and a best effort landed ~`9e-9` away.
+
+  A search over sample perturbations was then built and measured, because the
+  sequential accumulation looked like it might scramble the low bits: 300,000
+  perturbations produced only **1,159 distinct sums** across a range spanning
+  **8.8 million float64 grid steps** — 0.0% density, and not one pair of reachable
+  values adjacent on the grid. The reachable set is a sparse lattice ~7,700x coarser
+  than the grid, because perturbing a sample moves the total by its float32 ulp
+  (~3e-8), which dwarfs the float64 ulp (~1.4e-14), so the result is determined
+  rather than randomised. A given target is reachable with probability ~1.3e-4.
+
+  **This is not a search problem — the value is not in the image of the function.
+  Do not retry it.**
 - **DOMRect: do not noise it at all.** `right - left == width` is asserted under
   exact equality, and float subtraction is not associative, so it cannot be
   satisfied. Rect entropy belongs at the browser layer (DPR/zoom/fonts).
