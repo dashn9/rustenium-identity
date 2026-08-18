@@ -5,13 +5,14 @@
 // from the host machine's real output and across identities.
 //
 // Every hook goes through PropertyModifier.spoofMethod so the replacement keeps a
-// native shape; these exact methods (getImageData, toDataURL, toBlob, readPixels,
-// measureText) are the ones prototype auditors hash to attribute a fingerprint to
-// a specific tool.
+// native shape; these exact methods (getImageData, toDataURL, toBlob, measureText)
+// are the ones prototype auditors hash to attribute a fingerprint to a specific
+// tool.
 //
-// Two surfaces are deliberately left alone, each documented at its former site:
-// audio, and element geometry. Both are checked against exact known-good values,
-// so perturbing them is visible without buying meaningful unlinkability.
+// Three surfaces are deliberately left alone, each documented at its former site:
+// audio, WebGL render output, and element geometry. All three are checked against
+// exact known-good values or exact inter-value relationships, so perturbing them
+// is visible without buying meaningful unlinkability.
 (function () {
   var FP_SEED = ({{FP_SEED}}) >>> 0;
 
@@ -69,7 +70,21 @@
         // conversion is exact. Fingerprint canvases draw text over a filled
         // background, so the antialiased glyph pixels that carry the entropy are
         // opaque blends and remain eligible.
-        var varies = x > 0 && (r !== pr || g !== pg || b !== pb || a !== pa);
+        // Compare with bit 0 masked out — the only bit this function writes.
+        // Eligibility must not depend on anything the transform itself changes,
+        // or re-application is not a no-op: with a raw compare, forcing pixel P
+        // can make its right-hand neighbour (previously equal to P, hence
+        // skipped) suddenly differ, so that neighbour becomes eligible on the
+        // SECOND pass only. A canvas is read back through two paths — direct
+        // getImageData, and encode/decode/draw/getImageData — and the second
+        // applies this twice, so the two disagreed by 1 on every such pixel.
+        // Real hardware round-trips PNG losslessly, which is a one-line probe.
+        var varies = x > 0 && (
+          (r & 0xFE) !== (pr & 0xFE) ||
+          (g & 0xFE) !== (pg & 0xFE) ||
+          (b & 0xFE) !== (pb & 0xFE) ||
+          a !== pa
+        );
         if (varies && a === 255) {
           // Force the low bit to a deterministic function of position instead of
           // adding ±1. Both change the pixel by at most one level, but forcing is
@@ -79,8 +94,9 @@
           // accumulate, making the round-trip differ from the direct read. On real
           // hardware a PNG round-trip is lossless and those two agree exactly.
           //
-          // Eligibility is stable under re-application: a uniform run is skipped
-          // and stays uniform, so no new pixel ever becomes eligible on a later pass.
+          // Idempotence needs BOTH halves: the write must be a no-op the second
+          // time (forcing, not adding) and the eligibility test must be blind to
+          // what the write changed (the mask above). Forcing alone is not enough.
           data[i]     = (r & 0xFE) | (fpHash(i) & 1);
           data[i + 1] = (g & 0xFE) | (fpHash(i + 1) & 1);
           data[i + 2] = (b & 0xFE) | (fpHash(i + 2) & 1);
@@ -93,8 +109,18 @@
   // ---- Canvas 2D ----
   var Ctx2D = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D : null;
   var OffCtx2D = typeof OffscreenCanvasRenderingContext2D !== 'undefined' ? OffscreenCanvasRenderingContext2D : null;
-  // Capture the un-hooked reader so noisyClone() noises exactly once.
+  // Capture the un-hooked readers so noisyClone() noises exactly once. Both are
+  // needed: getImageData brand-checks its receiver, so the HTMLCanvas one throws
+  // "Illegal invocation" on an OffscreenCanvasRenderingContext2D. That threw
+  // inside noisyClone, the catch below swallowed it, and convertToBlob then
+  // returned UNNOISED bytes while toDataURL returned noised ones — leaving the
+  // two encode paths disagreeing, which is exactly what a detector compares.
   var origGetImageData = Ctx2D ? Ctx2D.prototype.getImageData : null;
+  var origOffGetImageData = OffCtx2D ? OffCtx2D.prototype.getImageData : null;
+  function readRaw(ctx, w, h) {
+    var reader = (OffCtx2D && ctx instanceof OffCtx2D) ? origOffGetImageData : origGetImageData;
+    return reader.call(ctx, 0, 0, w, h);
+  }
 
   function hookGetImageData(proto) {
     if (!proto) return;
@@ -119,7 +145,7 @@
     tmp.width = w; tmp.height = h;
     var tctx = tmp.getContext('2d');
     tctx.drawImage(canvas, 0, 0);
-    var img = origGetImageData.call(tctx, 0, 0, w, h);
+    var img = readRaw(tctx, w, h);
     perturbImage(img.data, w, h);
     tctx.putImageData(img, 0, 0);
     return tmp;
@@ -141,7 +167,7 @@
   }
   // OffscreenCanvas has its own encode path; without this it reads back unnoised
   // while the 2D context reads back noised, which is its own inconsistency.
-  if (typeof OffscreenCanvas !== 'undefined' && origGetImageData) {
+  if (typeof OffscreenCanvas !== 'undefined' && origOffGetImageData) {
     hook(OffscreenCanvas.prototype, 'convertToBlob', function (orig) {
       return function convertToBlob() {
         try { return orig.apply(noisyClone(this), arguments); }
@@ -150,26 +176,25 @@
     });
   }
 
-  // ---- WebGL render output (readPixels) ----
-  function hookReadPixels(target) {
-    if (typeof target === 'undefined' || !target) return;
-    hook(target.prototype, 'readPixels', function (orig) {
-      return function readPixels(x, y, width, height, format, type, pixels) {
-        orig.apply(this, arguments);
-        try {
-          // Same edge-only rule as the 2D path — a WebGL clear to a flat colour
-          // must read back flat, and RGBA/UNSIGNED_BYTE is the only layout where
-          // the 4-bytes-per-pixel walk is valid.
-          if (pixels && (pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray) &&
-              format === 6408 /* RGBA */ && type === 5121 /* UNSIGNED_BYTE */) {
-            perturbImage(pixels, width, height);
-          }
-        } catch (e) {}
-      };
-    });
-  }
-  hookReadPixels(typeof WebGLRenderingContext !== 'undefined' ? WebGLRenderingContext : null);
-  hookReadPixels(typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext : null);
+  // ---- WebGL render output (readPixels): deliberately NOT spoofed ----
+  // Removed after measurement. A shader writes whole colours, so the channels of
+  // a rendered pixel are locked to each other, and antialiasing scales them
+  // together. The standard probe renders `gl_FragColor = vec4(1,0,0,1)` into a
+  // 41x41 buffer and asserts `red === alpha` for every pixel — which holds on all
+  // real hardware, coverage included. Per-channel noise cannot survive that:
+  // moving red's low bit breaks the equality, and moving alpha to match means an
+  // opaque pixel reads back at 254, which is its own signal. Measured 25
+  // mismatches on the eligible pixels — the ones just inboard of an antialiased
+  // edge, where the pixel is fully opaque but differs from its left neighbour.
+  //
+  // Nor is much lost. That render is flat-shaded, so it carries almost no
+  // hardware entropy — the same reason the 2D path skips low-entropy canvases —
+  // and against a detector holding ground truth for the claimed GPU the render
+  // is already wrong, since the persona names one card while the pixels come off
+  // another. Noising makes the output match neither, which is worse than matching
+  // the real one: it is unique rather than merely inconsistent.
+  //
+  // The renderer/vendor STRINGS are still spoofed, in main_world.js.
 
   // ---- AudioContext: deliberately NOT spoofed ----
   // Removed after measurement. Detectors hold a table of known-good channel sums

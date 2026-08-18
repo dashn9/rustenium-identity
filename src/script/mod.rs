@@ -22,6 +22,12 @@ pub fn build_stealth_script(identity: &Identity) -> String {
     let discharging_time = if identity.has_battery { "7200" } else { "Infinity" };
     let battery_percentage: u8 = rand::random_range(20..=100);
 
+    // The trailing `;` is load-bearing. This block is followed by another IIFE, and
+    // ASI never inserts a semicolon before `(` — without it the two parse as
+    // `(function(){...})()(function(){...})()`, which calls this one's `undefined`
+    // result and throws. That killed every patch after this point, hardware.js
+    // included, and was invisible: an exception inside a CDP init script does not
+    // reach window.onerror.
     let history_block = match identity.history_count {
         Some(count) => format!(
             r#"(function() {{
@@ -30,7 +36,7 @@ pub fn build_stealth_script(identity: &Identity) -> String {
     if (window.history.length >= historyCount) break;
     window.history.pushState(null, '');
   }}
-}})()"#,
+}})();"#,
             count
         ),
         None => String::new(),
@@ -80,8 +86,11 @@ pub fn build_stealth_script(identity: &Identity) -> String {
 
     // Wrap in an IIFE so PropertyModifier and the browser-block locals never
     // become global lexical bindings (otherwise page scripts could detect them).
+    //
+    // Fragments are joined with a bare `;` (an empty statement) so that a fragment
+    // ending in an expression can never swallow the IIFE that opens the next one.
     format!(
-        "(function() {{\n{}\n{}\n{}\n}})();",
+        "(function() {{\n{}\n;\n{}\n;\n{}\n}})();",
         PROPERTY_MODIFIER_JS, script, hardware
     )
 }
@@ -123,7 +132,7 @@ pub fn build_worker_script(identity: &Identity) -> String {
         .fold(WORKER_SCOPE_JS.to_string(), |acc, (key, val)| acc.replace(key, val));
 
     format!(
-        "(function() {{\n{}\n{}\n}})();",
+        "(function() {{\n{}\n;\n{}\n}})();",
         PROPERTY_MODIFIER_JS, worker_scope
     )
 }
