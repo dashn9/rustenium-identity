@@ -128,6 +128,22 @@ impl IdentitySession {
         // Remove the `navigator.webdriver` tell at the source instead of patching it in JS.
         let mut flags = chrome_config.browser_flags.take().unwrap_or_default();
         flags.push("--disable-blink-features=AutomationControlled".to_string());
+        // Keep WebGL alive on a machine with no GPU.
+        //
+        // ANGLE defaults to its bundled SwiftShader over Vulkan, which fails to
+        // initialize on a headless host, and Chrome then blocklists the software
+        // renderer it falls back to — leaving `getContext("webgl")` returning null.
+        // A desktop browser with no WebGL at all is a louder signal than any
+        // renderer string: the vector every detector reads first simply is not
+        // there, and the vendor/renderer substitution below has no context to
+        // apply to. Pointing ANGLE at the system GL and accepting the blocklisted
+        // renderer gives a real context back.
+        //
+        // These say nothing about which card the page sees. That is the identity's
+        // GPU, spoofed on getParameter.
+        flags.push("--use-gl=angle".to_string());
+        flags.push("--use-angle=gl".to_string());
+        flags.push("--ignore-gpu-blocklist".to_string());
         chrome_config.browser_flags = Some(flags);
 
         if let Some(ref proxy_url) = config.identity.proxy {
