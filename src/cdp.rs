@@ -17,9 +17,36 @@ use rustenium_cdp_definitions::browser_protocol::emulation::types::{
 };
 use rustenium_cdp_definitions::browser_protocol::network::commands::SetUserAgentOverride as NetworkSetUserAgentOverride;
 
+/// The GREASE brand a given Chromium major sends, and the version it carries.
+///
+/// Both rotate with the major, so any fixed pair is wrong for all but one
+/// release — `Not;A=Brand`/`24`, the value this used to hardcode, is Chrome
+/// 150's brand paired with Chrome 152's version, which is a combination no
+/// browser has ever sent. The point of a greasey brand is that a parser must
+/// tolerate junk; a *stale* one is a version claim that contradicts the version
+/// claimed everywhere else.
+///
+/// Chromium builds it by indexing two tables with the major version. Verified
+/// against Chrome 151 (`Not=A?Brand`/`99`) and Chrome for Testing 152
+/// (`Not?A_Brand`/`24`), both read off a running browser.
+fn grease(major: u16) -> (String, &'static str) {
+    const CHARS: [&str; 11] = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+    const VERSIONS: [&str; 3] = ["8", "99", "24"];
+    let seed = major as usize;
+    (
+        format!(
+            "Not{}A{}Brand",
+            CHARS[seed % CHARS.len()],
+            CHARS[(seed + 1) % CHARS.len()]
+        ),
+        VERSIONS[seed % VERSIONS.len()],
+    )
+}
+
 /// Build UserAgentMetadata (Client Hints) for Chrome/Edge identities.
 fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
-    let major = identity.browser_version.first().copied().unwrap_or(0).to_string();
+    let major_number = identity.browser_version.first().copied().unwrap_or(0);
+    let major = major_number.to_string();
     let full_version = identity
         .browser_version
         .iter()
@@ -33,21 +60,22 @@ fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
         _ => ("Google Chrome", "Google Chrome"),
     };
 
-    let grease_brand = match identity.os {
-        Os::Android => "Not-A.Brand",
-        _ => "Not;A=Brand",
-    };
+    let (grease_brand, grease_version) = grease(major_number);
 
+    // Greasey brand first, then the branded entry, then Chromium — the order a
+    // real Chrome was measured to send. Chromium permutes the list by the same
+    // seed; that table is not replicated here, so this is one observed layout
+    // rather than a derivation.
     let brands = vec![
-        UserAgentBrandVersion::new("Chromium", &major),
-        UserAgentBrandVersion::new(grease_brand, "24"),
+        UserAgentBrandVersion::new(&grease_brand, grease_version),
         UserAgentBrandVersion::new(brand_name, &major),
+        UserAgentBrandVersion::new("Chromium", &major),
     ];
 
     let full_version_list = vec![
-        UserAgentBrandVersion::new("Chromium", &full_version),
-        UserAgentBrandVersion::new(grease_brand, "24.0.0.0"),
+        UserAgentBrandVersion::new(&grease_brand, &format!("{grease_version}.0.0.0")),
         UserAgentBrandVersion::new(brand_name_full, &full_version),
+        UserAgentBrandVersion::new("Chromium", &full_version),
     ];
 
     let platform = match identity.os {
@@ -254,4 +282,27 @@ pub async fn apply_identity(
         })
         .await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grease;
+
+    /// Both pairs were read off a running browser. They are the evidence that
+    /// the brand is derived from the major rather than fixed, and they pin the
+    /// two tables: change either and these stop matching what Chrome sends.
+    #[test]
+    fn grease_matches_the_browsers_it_was_measured_against() {
+        assert_eq!(grease(151), ("Not=A?Brand".to_string(), "99"));
+        assert_eq!(grease(152), ("Not?A_Brand".to_string(), "24"));
+    }
+
+    /// The value this used to hardcode belongs to 150, paired with 152's
+    /// version — a combination no release has sent.
+    #[test]
+    fn the_old_hardcoded_pair_was_never_a_real_release() {
+        let (brand, version) = grease(150);
+        assert_eq!(brand, "Not;A=Brand");
+        assert_ne!(version, "24");
+    }
 }
