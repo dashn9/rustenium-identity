@@ -13,8 +13,6 @@ if (typeof WorkerNavigator !== 'undefined') {
   PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'hardwareConcurrency', {{HARDWARE_CONCURRENCY}});
   PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'deviceMemory', {{MEMORY}});
   PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'platform', "{{NAVIGATOR_PLATFORM}}");
-  PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'language', "{{LANGUAGE_0}}");
-  PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'languages', Object.freeze({{LANGUAGES_JSON}}));
   // The CDP user-agent override applies to the page target; whether it reaches a
   // dedicated worker is not guaranteed, and a worker still reporting HeadlessChrome
   // while the page reports the persona is checked for directly. Empty means the

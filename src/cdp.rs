@@ -117,11 +117,6 @@ pub async fn apply_identity(
     timezone: &str,
 ) -> Result<(), IdentityError> {
     let user_agent = ua::build_user_agent(identity)?;
-    let lang0 = identity
-        .language
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "en-US".into());
     let is_mobile = identity.device_model.is_some();
 
     // Build client hints for Chrome/Edge (skip iOS — all iOS browsers are WebKit-based)
@@ -138,9 +133,10 @@ pub async fn apply_identity(
     // stay consistent with the page's rather than leaking the host's.
 
     // Emulation.setUserAgentOverride
+    // Be carefull with language, TODO: add a warning if language is empty
     let mut ua_builder = SetUserAgentOverride::builder()
         .user_agent(&user_agent)
-        .accept_language(&lang0)
+        .accept_language(identity.language.join(","))
         .platform(identity.platform.navigator_platform.as_str());
     if let Some(ref metadata) = client_hints {
         ua_builder = ua_builder.user_agent_metadata(metadata.clone());
@@ -166,21 +162,6 @@ pub async fn apply_identity(
     });
     browser
         .send_command_extended(ua_cmd.into(), ua_extensions.clone())
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
-
-    // Network.setUserAgentOverride (belt-and-suspenders, also with client hints)
-    let mut net_builder = NetworkSetUserAgentOverride::builder()
-        .user_agent(&user_agent)
-        .accept_language(&lang0);
-    if let Some(ref metadata) = client_hints {
-        net_builder = net_builder.user_agent_metadata(metadata.clone());
-    }
-    let net_ua_cmd = net_builder.build().unwrap();
-    // Carries its own copy of the metadata, so it needs the same extension —
-    // otherwise it lands second and resets `fullVersion` to the real version.
-    browser
-        .send_command_extended(net_ua_cmd.into(), ua_extensions.clone())
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -233,15 +214,6 @@ pub async fn apply_identity(
             .await
             .map_err(|e| IdentityError::CdpError(e.to_string()))?;
     }
-
-    // Emulation.setLocaleOverride
-    let locale_cmd = SetLocaleOverride::builder()
-        .locale(&lang0)
-        .build();
-    browser
-        .send_command(locale_cmd.into())
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
     // Emulation.setTimezoneOverride
     let tz_cmd = SetTimezoneOverride::builder()

@@ -10,8 +10,6 @@ if (navigator.webdriver === true) {
 PropertyModifier.spoofProperty(Navigator.prototype, 'platform', "{{NAVIGATOR_PLATFORM}}");
 PropertyModifier.spoofProperty(Navigator.prototype, 'hardwareConcurrency', {{HARDWARE_CONCURRENCY}});
 PropertyModifier.spoofProperty(Navigator.prototype, 'deviceMemory', {{MEMORY}});
-PropertyModifier.spoofProperty(Navigator.prototype, 'languages', Object.freeze({{LANGUAGES_JSON}}));
-PropertyModifier.spoofProperty(Navigator.prototype, 'language', "{{LANGUAGE_0}}");
 
 // WebGL parameter spoofing.
 // UNMASKED_VENDOR_WEBGL (37445) / UNMASKED_RENDERER_WEBGL (37446) are only exposed

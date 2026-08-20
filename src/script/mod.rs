@@ -10,13 +10,6 @@ const BROWSER_EDGE_JS: &str = include_str!("../../js/browser_edge.js");
 
 /// Build the full stealth bootstrap JS string with identity values substituted.
 pub fn build_stealth_script(identity: &Identity) -> String {
-    let lang0 = identity
-        .language
-        .first()
-        .map(|s| s.as_str())
-        .unwrap_or("en-US");
-    let languages_json =
-        serde_json::to_string(&identity.language).unwrap_or_else(|_| r#"["en-US"]"#.into());
     let charging = !identity.has_battery || identity.has_mouse;
     let charging_time = if identity.has_battery { "Infinity" } else { "0" };
     let discharging_time = if identity.has_battery { "7200" } else { "Infinity" };
@@ -57,12 +50,10 @@ pub fn build_stealth_script(identity: &Identity) -> String {
     // Substitutions shared by the main-world and worker-scope templates. The two
     // must agree exactly — a value that differs between the page and a worker is
     // trivially detectable by comparing them.
-    let shared: [(&str, String); 8] = [
+    let shared: [(&str, String); 6] = [
         ("{{NAVIGATOR_PLATFORM}}", escape_js(identity.platform.navigator_platform.as_str())),
         ("{{HARDWARE_CONCURRENCY}}", identity.hardware_concurrency.to_string()),
         ("{{MEMORY}}", identity.memory.to_string()),
-        ("{{LANGUAGES_JSON}}", languages_json),
-        ("{{LANGUAGE_0}}", escape_js(lang0)),
         ("{{WEBGL_VENDOR}}", escape_js(&identity.gpu.webgl_vendor)),
         ("{{WEBGL_RENDERER}}", escape_js(&identity.gpu.webgl_renderer)),
         // Empty on failure; worker_scope.js then leaves the native UA in place.
@@ -109,20 +100,10 @@ pub fn build_stealth_script(identity: &Identity) -> String {
 /// reach service workers at all (the platform rejects blob: for `register()`) and
 /// left a trail to cover up (`WorkerLocation`, a `MessageEvent.data` rewrite).
 pub fn build_worker_script(identity: &Identity) -> String {
-    let lang0 = identity
-        .language
-        .first()
-        .map(|s| s.as_str())
-        .unwrap_or("en-US");
-    let languages_json =
-        serde_json::to_string(&identity.language).unwrap_or_else(|_| r#"["en-US"]"#.into());
-
-    let shared: [(&str, String); 8] = [
+    let shared: [(&str, String); 6] = [
         ("{{NAVIGATOR_PLATFORM}}", escape_js(identity.platform.navigator_platform.as_str())),
         ("{{HARDWARE_CONCURRENCY}}", identity.hardware_concurrency.to_string()),
         ("{{MEMORY}}", identity.memory.to_string()),
-        ("{{LANGUAGES_JSON}}", languages_json),
-        ("{{LANGUAGE_0}}", escape_js(lang0)),
         ("{{WEBGL_VENDOR}}", escape_js(&identity.gpu.webgl_vendor)),
         ("{{WEBGL_RENDERER}}", escape_js(&identity.gpu.webgl_renderer)),
         ("{{USER_AGENT}}", crate::ua::build_user_agent(identity).map(|s| escape_js(&s)).unwrap_or_default()),
