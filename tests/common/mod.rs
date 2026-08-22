@@ -74,16 +74,34 @@ window.__net = [];
 })();
 "#;
 
-/// A launched identity session pointed at one detector.
-pub struct Detector {
-    session: IdentitySession,
+/// A launched browser pointed at one detector, with or without an identity.
+///
+/// The baseline arm matters as much as the spoofed one. Several of these sites
+/// react to things that have nothing to do with the persona — running headless is
+/// enough to make pixelscan call a fingerprint inconsistent — so "the detector is
+/// unhappy" only means something once you know what it says about the same
+/// browser with nothing applied.
+///
+///     NO_IDENTITY=1 cargo test --test pixelscan -- --ignored --nocapture
+pub enum Detector {
+    Identity(IdentitySession),
+    Baseline(rustenium::browsers::chrome::browser::ChromeBrowser),
 }
 
 impl Detector {
     /// Launch `preset_id` with the stealth identity applied, tap the page's
     /// traffic, and navigate to `url`.
     pub async fn open(preset_id: u64, url: &str) -> Detector {
-        let identity = preset::get_by_id(preset_id).expect("preset id out of range");
+        let mut identity = preset::get_by_id(preset_id).expect("preset id out of range");
+
+        // Override the claimed version without editing the catalogue, so a run
+        // can be pointed at whatever binary is being driven:
+        //   PERSONA_VERSION=151.0.7922.138 cargo test ... -- --ignored
+        if let Ok(v) = std::env::var("PERSONA_VERSION") {
+            if let Some(parts) = rustenium_identity::ua::parse_version_parts(&v) {
+                identity.browser_version = parts;
+            }
+        }
         println!(
             "launching preset #{preset_id}: {:?} {} / {:?} {:?} / {}",
             identity.os,
@@ -93,22 +111,36 @@ impl Detector {
             identity.gpu.webgl_renderer,
         );
 
-        let mut session = IdentitySession::launch(IdentityConfig::new(identity, chrome_config()))
-            .await
-            .expect("failed to launch identity session");
+        let mut d = if std::env::var("NO_IDENTITY").is_ok() {
+            println!("  NO_IDENTITY set — launching a plain browser, nothing applied");
+            Detector::Baseline(
+                rustenium::browsers::chrome::browser::ChromeBrowser::new(chrome_config()).await,
+            )
+        } else {
+            Detector::Identity(
+                IdentitySession::launch(IdentityConfig::new(identity, chrome_config()))
+                    .await
+                    .expect("failed to launch identity session"),
+            )
+        };
 
-        session
-            .browser_mut()
+        d.browser_mut()
             .add_init_script(InitScript { page: Some(NETWORK_TAP.into()), worker: None })
             .await;
 
-        session
-            .browser_mut()
+        d.browser_mut()
             .navigate(url)
             .await
             .unwrap_or_else(|e| panic!("navigate to {url} failed: {e:?}"));
 
-        Detector { session }
+        d
+    }
+
+    fn browser_mut(&mut self) -> &mut rustenium::browsers::chrome::browser::ChromeBrowser {
+        match self {
+            Detector::Identity(s) => s.browser_mut(),
+            Detector::Baseline(b) => b,
+        }
     }
 
     /// Evaluate a synchronous `expr` and return whatever it produced, as JSON.
@@ -129,7 +161,6 @@ impl Detector {
 
     async fn evaluate(&mut self, expr: &str, await_promise: bool) -> serde_json::Value {
         let raw = self
-            .session
             .browser_mut()
             .evaluate_script(expr, await_promise)
             .await
@@ -148,7 +179,7 @@ impl Detector {
         let deadline = std::time::Instant::now() + timeout;
         while std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            if let Ok(v) = self.session.browser_mut().evaluate_script(expr, false).await
+            if let Ok(v) = self.browser_mut().evaluate_script(expr, false).await
                 && v.result.value.as_ref().and_then(|x| x.as_str()) == Some("yes")
             {
                 return true;
@@ -175,11 +206,22 @@ impl Detector {
     /// The identity that was applied, so a test can assert the page reports it
     /// rather than only that nothing was flagged.
     pub fn identity(&self) -> &rustenium_identity::Identity {
-        self.session.identity()
+        match self {
+            Detector::Identity(s) => s.identity(),
+            Detector::Baseline(_) => panic!("no identity was applied in this run"),
+        }
     }
 
     pub async fn close(self) {
-        self.session.close().await;
+        match self {
+            Detector::Identity(s) => {
+                s.close().await;
+            }
+            Detector::Baseline(b) => {
+                use rustenium::browsers::BidiBrowser;
+                let _ = b.close().await;
+            }
+        }
     }
 }
 
