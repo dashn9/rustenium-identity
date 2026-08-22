@@ -43,8 +43,8 @@ impl IdentityConfig {
 }
 
 /// Read the running browser's real Chromium version, before any UA override is in
-/// place. Returns `None` if the version cannot be determined, in which case the
-/// caller keeps the configured value rather than guessing.
+/// place. Diagnostic only — the caller warns on a mismatch and never rewrites the
+/// identity. Returns `None` if the version cannot be determined.
 async fn read_chromium_version(browser: &mut ChromeBrowser) -> Option<Vec<u16>> {
     // `uaFullVersion` first: UA reduction freezes the UA string at `MAJOR.0.0.0`,
     // while the client hint still carries the true build. Taking the reduced form
@@ -72,11 +72,13 @@ async fn read_chromium_version(browser: &mut ChromeBrowser) -> Option<Vec<u16>> 
 
 /// Read the real unmasked WebGL vendor/renderer, before any patch is installed.
 ///
-/// The renderer *string* is spoofable but the capability profile behind it is not —
-/// `MAX_TEXTURE_SIZE` and friends come from the actual GPU, and known
+/// Diagnostic only — the caller warns on a mismatch and never rewrites the
+/// identity. The renderer *string* is spoofable but the capability profile behind
+/// it is not: `MAX_TEXTURE_SIZE` and friends come from the actual GPU, and known
 /// (brand → capabilities) pairings are checked. Claiming a card whose capabilities
 /// do not follow is the same shape of lie as claiming a browser version the engine
-/// contradicts, so the persona is pinned to the device instead.
+/// contradicts — which is worth knowing about, but the answer is a host with the
+/// right GPU or a catalogue entry that suits it, not a persona rewritten at launch.
 async fn read_gpu_strings(browser: &mut ChromeBrowser) -> Option<(String, String)> {
     const EXPR: &str = r#"(() => {
         try {
@@ -102,6 +104,44 @@ async fn read_gpu_strings(browser: &mut ChromeBrowser) -> Option<(String, String
     Some((vendor, renderer))
 }
 
+/// Whether this machine has a GPU, answered before the browser starts.
+///
+/// Linux exposes one DRM render node per usable GPU — `/dev/dri/renderD128` and
+/// up. A VM with no adapter has no `/dev/dri` at all (measured on the deployment
+/// host: no `/dev/dri`, no `/sys/class/drm`, and no VGA device in `lspci`).
+/// Windows and macOS always have a display adapter, so there is nothing to test.
+fn host_has_gpu() -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    std::fs::read_dir("/dev/dri").is_ok_and(|nodes| {
+        nodes
+            .flatten()
+            .any(|n| n.file_name().to_string_lossy().starts_with("renderD"))
+    })
+}
+
+/// Flags that get a WebGL context back on a host with no GPU.
+///
+/// ANGLE defaults to its bundled SwiftShader over Vulkan, which fails to
+/// initialize headless, and Chrome then blocklists the software renderer it falls
+/// back to — leaving `getContext("webgl")` returning null. A desktop persona with
+/// no WebGL at all fails the first vector every detector reads.
+/// `--use-angle=gl` points ANGLE at the system GL instead, and
+/// `--ignore-gpu-blocklist` is what actually unblocks it.
+///
+/// Applied **only** when `host_has_gpu()` is false, because on a machine that has
+/// one they move ANGLE off the platform default — D3D11 on Windows, Metal on
+/// macOS, where that default is what essentially every real install runs. Every
+/// limit, extension and precision format then comes from the GL backend instead,
+/// and since only 37445 and 37446 are spoofed those reach the detector untouched.
+///
+/// Measured, same machine and same persona: with these flags CreepJS bold-fails
+/// the WebGL panel, without them it flags nothing. (On Linux, ANGLE over GL is an
+/// ordinary configuration — the harm is specific to hosts whose default is not
+/// GL in the first place.)
+const SOFTWARE_GL_FLAGS: [&str; 3] = ["--use-gl=angle", "--use-angle=gl", "--ignore-gpu-blocklist"];
+
 /// A rustenium browser session with an identity applied.
 pub struct IdentitySession {
     identity: Identity,
@@ -113,7 +153,7 @@ impl IdentitySession {
     /// Applies all CDP emulation overrides and registers the stealth
     /// bootstrap script before returning.
     pub async fn launch(config: impl Into<IdentityConfig>) -> Result<Self, IdentityError> {
-        let mut config = config.into();
+        let config = config.into();
         let geo = tz::resolve_geo(
             config.identity.timezone.as_deref(),
             config.identity.proxy.as_deref(),
@@ -128,22 +168,14 @@ impl IdentitySession {
         // Remove the `navigator.webdriver` tell at the source instead of patching it in JS.
         let mut flags = chrome_config.browser_flags.take().unwrap_or_default();
         flags.push("--disable-blink-features=AutomationControlled".to_string());
-        // Keep WebGL alive on a machine with no GPU.
-        //
-        // ANGLE defaults to its bundled SwiftShader over Vulkan, which fails to
-        // initialize on a headless host, and Chrome then blocklists the software
-        // renderer it falls back to — leaving `getContext("webgl")` returning null.
-        // A desktop browser with no WebGL at all is a louder signal than any
-        // renderer string: the vector every detector reads first simply is not
-        // there, and the vendor/renderer substitution below has no context to
-        // apply to. Pointing ANGLE at the system GL and accepting the blocklisted
-        // renderer gives a real context back.
-        //
-        // These say nothing about which card the page sees. That is the identity's
-        // GPU, spoofed on getParameter.
-        flags.push("--use-gl=angle".to_string());
-        flags.push("--use-angle=gl".to_string());
-        flags.push("--ignore-gpu-blocklist".to_string());
+        if !host_has_gpu() {
+            tracing::warn!(
+                "no GPU on this host; pointing ANGLE at the system GL. The limits, \
+                 extension list and precision formats a page reads will describe a \
+                 software renderer — only the vendor/renderer strings are spoofed."
+            );
+            flags.extend(SOFTWARE_GL_FLAGS.iter().map(|f| f.to_string()));
+        }
         // Set the engine's locale before the first target exists. The CDP
         // override below is authoritative, but it lands after startup, and a
         // worker that was already running keeps the locale it was created with —
