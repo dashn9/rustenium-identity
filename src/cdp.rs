@@ -15,7 +15,6 @@ use rustenium_cdp_definitions::browser_protocol::emulation::commands::{
 use rustenium_cdp_definitions::browser_protocol::emulation::types::{
     UserAgentBrandVersion, UserAgentMetadata,
 };
-use rustenium_cdp_definitions::browser_protocol::network::commands::SetUserAgentOverride as NetworkSetUserAgentOverride;
 
 /// The GREASE brand a given Chromium major sends, and the version it carries.
 ///
@@ -119,6 +118,13 @@ pub async fn apply_identity(
     let user_agent = ua::build_user_agent(identity)?;
     let is_mobile = identity.device_model.is_some();
 
+    // The primary tag drives both `navigator.language` and the engine's own
+    // locale; the whole list drives `navigator.languages` and Accept-Language.
+    let lang0 = identity.language.first().map(String::as_str).unwrap_or_else(|| {
+        tracing::warn!("identity has no language; falling back to en-US");
+        "en-US"
+    });
+
     // Build client hints for Chrome/Edge (skip iOS — all iOS browsers are WebKit-based)
     let client_hints = if matches!(identity.browser, Browser::Chrome | Browser::Edge)
         && !matches!(identity.os, Os::Ios)
@@ -133,7 +139,11 @@ pub async fn apply_identity(
     // stay consistent with the page's rather than leaking the host's.
 
     // Emulation.setUserAgentOverride
-    // Be carefull with language, TODO: add a warning if language is empty
+    //
+    // `acceptLanguage` takes the whole list: Chrome splits it on commas into
+    // `navigator.languages` (first entry becomes `navigator.language`) and
+    // q-weights it into the Accept-Language header. Sending only the primary tag
+    // leaves `navigator.languages` one entry long, which no real profile is.
     let mut ua_builder = SetUserAgentOverride::builder()
         .user_agent(&user_agent)
         .accept_language(identity.language.join(","))
@@ -161,7 +171,7 @@ pub async fn apply_identity(
         "userAgentMetadata": { "fullVersion": full_version }
     });
     browser
-        .send_command_extended(ua_cmd.into(), ua_extensions.clone())
+        .send_command_extended(ua_cmd.into(), ua_extensions)
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -214,6 +224,28 @@ pub async fn apply_identity(
             .await
             .map_err(|e| IdentityError::CdpError(e.to_string()))?;
     }
+
+    // Emulation.setLocaleOverride — the engine's ICU default, which is a
+    // different thing from `acceptLanguage` above.
+    //
+    // Without it `navigator.language` is the persona's while every
+    // `Intl.*.resolvedOptions().locale` is the host's, and the two are compared
+    // directly: CreepJS derives `localeEntropyIsTrusty` from
+    // `(1).toLocaleString(navigator.language, {currency}) ==
+    // (1).toLocaleString(undefined, {currency})` and `localeIntlEntropyIsTrusty`
+    // from whether the deduped Intl locale set is a member of
+    // `navigator.language.split(',')`. Both fail on the mismatch, which is
+    // rendered as a red diff and also drops screen and timezone out of the
+    // trusted fingerprint.
+    //
+    // Chrome answers a second override on an already-configured session with
+    // "Another locale override is already in effect"; the target manager logs
+    // that at debug and carries on, so replication to workers is harmless.
+    let locale_cmd = SetLocaleOverride::builder().locale(lang0).build();
+    browser
+        .send_command(locale_cmd.into())
+        .await
+        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
     // Emulation.setTimezoneOverride
     let tz_cmd = SetTimezoneOverride::builder()

@@ -144,6 +144,13 @@ impl IdentitySession {
         flags.push("--use-gl=angle".to_string());
         flags.push("--use-angle=gl".to_string());
         flags.push("--ignore-gpu-blocklist".to_string());
+        // Set the engine's locale before the first target exists. The CDP
+        // override below is authoritative, but it lands after startup, and a
+        // worker that was already running keeps the locale it was created with —
+        // so a target-count-dependent Intl mismatch is possible without this.
+        if let Some(lang) = config.identity.language.first() {
+            flags.push(format!("--lang={lang}"));
+        }
         chrome_config.browser_flags = Some(flags);
 
         if let Some(ref proxy_url) = config.identity.proxy {
@@ -162,37 +169,50 @@ impl IdentitySession {
 
         let mut browser = ChromeBrowser::new(chrome_config).await;
 
-        // Pin the persona's Chromium version to the binary that is actually running.
-        // The UA is the only part of a version claim we control; the engine leaks the
-        // rest through which CSS properties parse, which `window` members exist and
-        // which JS builtins are present, each of which maps to a release range. A
-        // persona claiming a different major is caught with an exact distance, and a
-        // hardcoded one drifts into that the moment Chrome updates. Only the
-        // Chromium-based personas apply — Safari and iOS carry a WebKit version.
+        // Report, do not correct. The identity is the source of truth; a launch
+        // that rewrites it produces a persona nobody configured and hides the
+        // real problem, which is a catalogue entry that no longer matches the
+        // binary being shipped.
+        //
+        // Worth warning about because the engine leaks the version independently
+        // of the UA — which CSS properties parse, which `window` members exist,
+        // which JS builtins are present — and each maps to a release range. A
+        // persona claiming a different major is caught with an exact distance.
+        // Only the Chromium-based personas apply; Safari and iOS carry a WebKit
+        // version.
         if matches!(config.identity.browser, Browser::Chrome | Browser::Edge)
             && !matches!(config.identity.os, Os::Ios)
         {
             match read_chromium_version(&mut browser).await {
-                Some(version) => {if (config.identity.browser_version == version) {tracing::warn!("The chrome version you want to spoof is different from the actual stock chrome version running on")}},
-                None => tracing::warn!(
-                    "could not read the running Chromium version; \
-                     persona keeps its configured browser_version"
+                Some(version) if version != config.identity.browser_version => tracing::warn!(
+                    configured = ?config.identity.browser_version,
+                    running = ?version,
+                    "persona browser_version does not match the running Chromium"
                 ),
+                Some(_) => {}
+                None => tracing::warn!("could not read the running Chromium version"),
             }
         }
 
-        // Same reasoning for the GPU: the strings are spoofable, the capabilities
-        // behind them are not, so a persona naming a card the capability profile
-        // contradicts is caught by the pairing rather than by the string.
+        // Same rule for the GPU: report, do not correct. The catalogued strings
+        // are what the page sees, spoofed on getParameter.
+        //
+        // Worth warning about because only the two strings are spoofable — the
+        // capability profile behind them (MAX_TEXTURE_SIZE and the rest) comes
+        // from the real driver, and known (brand → capabilities) pairings are
+        // checked. A host whose renderer is far from the claimed card is a
+        // pairing that will not hold up.
         match read_gpu_strings(&mut browser).await {
-            Some((vendor, renderer)) => {
-                config.identity.gpu.webgl_vendor = vendor;
-                config.identity.gpu.webgl_renderer = renderer;
+            Some((_, renderer)) if renderer != config.identity.gpu.webgl_renderer => {
+                tracing::warn!(
+                    host_renderer = %renderer,
+                    persona_renderer = %config.identity.gpu.webgl_renderer,
+                    "host GPU differs from the persona's; the WebGL capability \
+                     profile comes from the host and will not match the claimed card"
+                )
             }
-            None => tracing::warn!(
-                "could not read the real WebGL vendor/renderer; \
-                 persona keeps its configured gpu strings"
-            ),
+            Some(_) => {}
+            None => tracing::warn!("could not read the real WebGL vendor/renderer"),
         }
 
         cdp::apply_identity(&mut browser, &config.identity, &timezone).await?;
