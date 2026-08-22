@@ -21,7 +21,10 @@ mod common;
 use common::{Detector, dump};
 use std::time::Duration;
 
-const URL: &str = "https://pixelscan.net/fingerprint-check";
+/// Overridable: pixelscan serves the same scan at more than one path.
+fn url() -> String {
+    std::env::var("PIXELSCAN_URL").unwrap_or_else(|_| "https://pixelscan.net/fingerprint-check".into())
+}
 
 /// The FAQ at the bottom of the page contains the word "consistent", so matching
 /// on vocabulary alone reports ready while the scan is still running. The panels
@@ -75,7 +78,7 @@ const VERSION: &str = r#"(async () => {
 #[tokio::test]
 #[ignore = "launches a browser and hits the network"]
 async fn fingerprint_is_consistent() {
-    let mut d = Detector::open(1, URL).await;
+    let mut d = Detector::open(1, &url()).await;
 
     if !d.wait_until(READY, Duration::from_secs(120)).await {
         println!("WARNING: pixelscan never settled; it may be blocking the session");
@@ -104,7 +107,7 @@ async fn fingerprint_is_consistent() {
 #[tokio::test]
 #[ignore = "launches a browser and hits the network"]
 async fn browser_version_matches_the_binary() {
-    let mut d = Detector::open(1, URL).await;
+    let mut d = Detector::open(1, &url()).await;
     d.wait_until(READY, Duration::from_secs(120)).await;
 
     let v = d.eval_async(VERSION).await;
