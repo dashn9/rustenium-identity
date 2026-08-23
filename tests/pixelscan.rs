@@ -204,3 +204,56 @@ async fn browser_version_matches_the_binary() {
         );
     }
 }
+
+/// The three inputs pixelscan hashes into `ah` (it calls this `legitimateHash`).
+///
+/// From chunk 230, unobfuscated:
+/// ```js
+/// const R = X.hashStr(d?.join() ?? "");
+/// const j = X.hashStr(F && P ? P.filter(te => te.name.startsWith("Google ")).join() : "");
+/// const $ = []; for (const te in navigator) $.push(te);
+/// const Y = X.hashStr($.join());
+/// legitimateHash = [R, Y, j].join("")
+/// ```
+/// `hashStr` is MD5. So this is not a version check at all — it is a check on
+/// what a real Chrome build exposes.
+const LEGITIMATE_INPUTS: &str = r#"(() => {
+  const props = [];
+  for (const k in navigator) props.push(k);
+  let voices = [];
+  try {
+    voices = (speechSynthesis.getVoices() || [])
+      .filter((v) => v.name && v.name.startsWith('Google '))
+      .map((v) => v.name);
+  } catch (e) {}
+  let fp = { exists: false, features: [], allowed: [] };
+  try {
+    const d = document;
+    fp.exists = !!d.featurePolicy;
+    if (d.featurePolicy) {
+      fp.features = d.featurePolicy.features ? d.featurePolicy.features() : [];
+      fp.allowed = d.featurePolicy.allowedFeatures ? d.featurePolicy.allowedFeatures() : [];
+    }
+    fp.permissionsPolicy = !!d.permissionsPolicy;
+  } catch (e) { fp.err = String(e); }
+  return JSON.stringify({
+    featurePolicy: fp,
+    featurePolicyCount: (fp.features || []).length,
+    navigatorProps: props.join(),
+    navigatorPropCount: props.length,
+    googleVoices: voices.join(),
+    googleVoiceCount: voices.length,
+  });
+})()"#;
+
+#[tokio::test]
+#[ignore = "launches a browser"]
+async fn legitimate_hash_inputs() {
+    let mut d = Detector::open(1, "about:blank").await;
+    let r = d.eval(LEGITIMATE_INPUTS).await;
+    d.close().await;
+    println!("featurePolicy: {}", r["featurePolicy"]);
+    println!("featurePolicyCount: {}", r["featurePolicyCount"]);
+    println!("navigator props ({}): {}", r["navigatorPropCount"], r["navigatorProps"]);
+    println!("google voices  ({}): {}", r["googleVoiceCount"], r["googleVoices"]);
+}

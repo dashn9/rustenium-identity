@@ -113,9 +113,15 @@ impl Detector {
 
         let mut d = if std::env::var("NO_IDENTITY").is_ok() {
             println!("  NO_IDENTITY set — launching a plain browser, nothing applied");
-            Detector::Baseline(
-                rustenium::browsers::chrome::browser::ChromeBrowser::new(chrome_config()).await,
-            )
+            // Still hide the automation flag. Without it `navigator.webdriver`
+            // is true and pixelscan simply refuses to scan, which makes the
+            // control useless — it has to differ from the spoofed run only in
+            // the identity, not in whether it looks automated.
+            let mut cfg = chrome_config();
+            cfg.browser_flags = Some(vec![
+                "--disable-blink-features=AutomationControlled".to_string(),
+            ]);
+            Detector::Baseline(rustenium::browsers::chrome::browser::ChromeBrowser::new(cfg).await)
         } else {
             Detector::Identity(
                 IdentitySession::launch(IdentityConfig::new(identity, chrome_config()))
