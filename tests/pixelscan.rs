@@ -30,10 +30,16 @@ fn url() -> String {
 /// on vocabulary alone reports ready while the scan is still running. The panels
 /// say "Collecting Data…" until the API answers; their absence is the real
 /// signal.
+/// Readiness has to mean "the scan ran", not "the page has words on it".
+///
+/// Matching on vocabulary reports ready before anything has happened — the FAQ at
+/// the bottom contains "consistent", and an empty panel contains nothing. The
+/// only honest signal is pixelscan's own API answering: `/s/api/cbv` carries the
+/// browser-version verdict and is the last of the scan calls to land.
 const READY: &str = r#"(() => {
+    const seen = (window.__net || []).some((n) => String(n.url).includes('/s/api/cbv'));
     const t = document.body ? document.body.innerText : '';
-    if (!t) return 'no';
-    return /collecting data/i.test(t) ? 'no' : 'yes';
+    return (seen && !/collecting data/i.test(t)) ? 'yes' : 'no';
 })()"#;
 
 /// Every row that carries a judgement, plus the API bodies behind them.
@@ -90,6 +96,13 @@ async fn fingerprint_is_consistent() {
     let traffic = d.traffic().await;
     dump("traffic", &traffic);
     d.close().await;
+
+    assert!(
+        traffic.as_array().is_some_and(|a| a
+            .iter()
+            .any(|n| n["url"].as_str().is_some_and(|u| u.contains("/s/api/")))),
+        "pixelscan's API never answered — the scan did not run, so this proves nothing"
+    );
 
     let body = report["bodyHead"].as_str().unwrap_or("");
     assert!(
