@@ -257,3 +257,257 @@ async fn legitimate_hash_inputs() {
     println!("navigator props ({}): {}", r["navigatorPropCount"], r["navigatorProps"]);
     println!("google voices  ({}): {}", r["googleVoiceCount"], r["googleVoices"]);
 }
+
+/// The signals behind pixelscan's Browser card.
+///
+/// From chunk 230: the card's status folds in `isLegitimateBrowser`, which is
+/// `!legitimate || !mediadevicesCheckEnabled || !safeCheck(MEDIA_DEVICES)`, and
+/// the "you are using a Chromium-based browser" message is gated on five
+/// additional checks — Google voices, Microsoft voices, the PDF plugin, mixed
+/// content image loading, and Safe Browsing. Those are what separate a branded
+/// Google Chrome from a bare Chromium, and they are what this dumps.
+const BROWSER_SIGNALS: &str = r#"(async () => {
+  const out = {};
+
+  // Media devices: a real desktop reports at least a default audio device.
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    out.mediaDevices = devs.map((d) => `${d.kind}:${d.deviceId ? 'id' : 'noid'}:${d.label || '(no label)'}`);
+    out.mediaDeviceCount = devs.length;
+  } catch (e) { out.mediaDevicesErr = String(e); }
+
+  // Speech voices load asynchronously; wait for them rather than reading zero.
+  const voices = await new Promise((resolve) => {
+    let done = false;
+    const grab = () => {
+      const v = speechSynthesis.getVoices() || [];
+      if (v.length && !done) { done = true; resolve(v); }
+    };
+    speechSynthesis.onvoiceschanged = grab;
+    grab();
+    setTimeout(() => { if (!done) resolve(speechSynthesis.getVoices() || []); }, 5000);
+  });
+  out.voiceCount = voices.length;
+  out.googleVoices = voices.filter((v) => v.name.startsWith('Google ')).length;
+  out.microsoftVoices = voices.filter((v) => v.name.startsWith('Microsoft ')).length;
+  out.localVoices = voices.filter((v) => v.localService).length;
+
+  // PDF plugin — branded Chrome ships it.
+  out.pdfViewerEnabled = navigator.pdfViewerEnabled;
+  out.pluginCount = navigator.plugins.length;
+  out.pluginNames = [...navigator.plugins].map((p) => p.name);
+
+  out.userAgent = navigator.userAgent;
+  return JSON.stringify(out);
+})()"#;
+
+#[tokio::test]
+#[ignore = "launches a browser"]
+async fn browser_legitimacy_signals() {
+    let mut d = Detector::open(1, "https://pixelscan.net/fingerprint-check").await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let r = d.eval_async(BROWSER_SIGNALS).await;
+    dump("browser legitimacy signals", &r);
+    d.close().await;
+
+    assert!(
+        r["mediaDeviceCount"].as_u64().unwrap_or(0) > 0,
+        "no media devices — pixelscan folds a MEDIA_DEVICES check into the Browser card"
+    );
+    assert!(
+        r["voiceCount"].as_u64().unwrap_or(0) > 0,
+        "no speech voices — GOOGLE_SPEECH_VOICES and MICROSOFT_SPEECH_VOICES both feed \
+         the 'not really Chrome' message"
+    );
+    assert_eq!(
+        r["pdfViewerEnabled"].as_bool(),
+        Some(true),
+        "pdfViewerEnabled is false — PDF_PLUGIN is one of the five checks"
+    );
+}
+
+/// The Browser row goes red on one branch, in chunk 230:
+///
+/// ```js
+/// !d.isLatest && !/mobile|tablet/.test(uaDevice.type) && "0" !== d.latestVersion
+///   && dispatch({ summary: "Your browser version is outdated", ... })
+/// ```
+///
+/// `isLatest` comes from `/s/api/cbv`, which compares the claimed version against
+/// current stable. So the row is red exactly when the persona's `browser_version`
+/// is behind — nothing else in the payload moves it.
+#[tokio::test]
+#[ignore = "launches a browser and hits the network"]
+async fn browser_version_is_not_flagged_outdated() {
+    let mut d = Detector::open(1, &url()).await;
+    d.wait_until(READY, Duration::from_secs(150)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let report = d.eval(SCRAPE).await;
+    let traffic = d.traffic().await;
+    d.close().await;
+
+    let cbv = traffic
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|n| n["url"].as_str().is_some_and(|u| u.ends_with("/s/api/cbv")))
+        .and_then(|n| n["res"].as_str())
+        .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok());
+    let cbv = cbv.expect("no /s/api/cbv response — the scan did not run");
+    println!("cbv: {}", cbv["value"]);
+
+    let body = report["bodyHead"].as_str().unwrap_or("").to_lowercase();
+    let outdated = body.contains("outdated");
+    println!("page says 'outdated': {outdated}");
+
+    assert_eq!(
+        cbv["value"]["isLatest"].as_bool(),
+        Some(true),
+        "isLatest is false, so the page dispatches 'Your browser version is outdated'. \
+         The persona claims a version behind current stable ({}).",
+        cbv["value"]["latestVersion"],
+    );
+    assert!(!outdated, "the page reported the browser version as outdated");
+}
+
+/// Pixelscan's MEDIA_DEVICES check, replicated from chunk 230.
+///
+/// This is what actually colours the Browser card. With `legitimate: true` and
+/// the feature enabled, the card status reduces to `!safeCheck(MEDIA_DEVICES)`,
+/// and `checkAdditionalCheck` is **true when a check failed** — so the card is
+/// red exactly when this returns false.
+///
+/// It enumerates devices in the top window and in a hidden same-origin iframe and
+/// compares them: different counts fail; identical non-empty groupIds fail; all
+/// groupIds empty passes.
+const MEDIA_DEVICES_CHECK: &str = r#"(async () => {
+  const out = {};
+  const iframe = document.createElement('iframe');
+  iframe.id = 'mdId';
+  iframe.style.display = 'none';
+  document.body.appendChild(iframe);
+  await new Promise((r) => setTimeout(r, 500));
+  try {
+    const u = await navigator.mediaDevices.enumerateDevices();
+    const e = await iframe.contentWindow.navigator.mediaDevices.enumerateDevices();
+    out.topCount = u.length;
+    out.iframeCount = e.length;
+    out.topGroupIds = u.map((d) => d.groupId);
+    out.iframeGroupIds = e.map((d) => d.groupId);
+    out.topKinds = u.map((d) => d.kind);
+
+    if (u.length !== e.length) {
+      out.result = false; out.reason = 'device counts differ between window and iframe';
+    } else {
+      const t = e.map((b) => b.groupId);
+      const l = u.filter((b) => '' !== b.groupId);
+      if (l.length === 0) {
+        out.result = true; out.reason = 'all groupIds empty (no permission) — passes';
+      } else {
+        out.result = !l.every((b) => t.indexOf(b.groupId) > -1);
+        out.reason = out.result ? 'a groupId differs — passes' : 'all groupIds identical — fails';
+      }
+    }
+  } catch (err) {
+    out.result = false; out.reason = 'threw: ' + err;
+  }
+  return JSON.stringify(out);
+})()"#;
+
+#[tokio::test]
+#[ignore = "launches a browser and hits the network"]
+async fn media_devices_check_passes() {
+    let mut d = Detector::open(1, &url()).await;
+    d.wait_until(READY, Duration::from_secs(150)).await;
+
+    let r = d.eval_async(MEDIA_DEVICES_CHECK).await;
+    dump("pixelscan MEDIA_DEVICES check", &r);
+    d.close().await;
+
+    assert_eq!(
+        r["result"].as_bool(),
+        Some(true),
+        "MEDIA_DEVICES fails ({}), which turns pixelscan's Browser card red",
+        r["reason"],
+    );
+}
+
+/// Pixelscan's CANVAS_NOISE test, replicated from chunk 230.
+///
+/// It is **non-additional**, so it feeds `p` in `status = n && a && p && d`, and
+/// when `p` is false pixelscan overwrites the displayed browser version with
+/// "79/85/87 or below" and marks the field red. So a canvas-noise detection is
+/// reported to the user as a *browser version* problem.
+///
+/// The canvas is 70x5 — fourteen adjacent 5px solid bands. Each band must read
+/// back as exactly 25 pixels of its own colour after a PNG round-trip.
+const CANVAS_NOISE_CHECK: &str = r#"(async () => {
+  const colours = [[255,0,0],[0,255,0],[0,0,255],[255,255,0],[255,0,255],[0,255,255],
+                   [1,1,1],[254,254,254],[0,0,0],[51,51,51],[102,102,102],[153,153,153],
+                   [204,204,204],[255,255,255]];
+  const out = { bandPixelCounts: [] };
+
+  const once = async (l, b) => {
+    const o = document.createElement('canvas');
+    document.body.append(o);
+    try {
+      const r = o.toDataURL.toString();
+      out.toDataURLLength = r.length;
+      out.toDataURLNative = /(native code)/.test(r);
+      if (![42, 38].includes(r.length) || !out.toDataURLNative) return null;
+      Object.assign(o, { width: l * colours.length, height: b });
+      const i = o.getContext('2d');
+      colours.forEach((M, T) => {
+        i.fillStyle = '#' + M.map((x) => x.toString(16).padStart(2, '0')).join('');
+        i.fillRect(l * T, 0, l * (1 + T), b);
+      });
+      const h = o.toDataURL();
+      const m = document.createElement('img');
+      await new Promise((res) => { m.onload = () => res(); m.src = h; });
+      const v = document.createElement('canvas');
+      Object.assign(v, { width: l * colours.length, height: b });
+      const w = v.getContext('2d');
+      w.drawImage(m, 0, 0);
+      const ok = colours.map((M, T) => {
+        const I = w.getImageData(l * T, 0, l, b).data;
+        const z = new Uint32Array(I.buffer);
+        const V = new Map();
+        z.forEach((S) => V.set(S, (V.get(S) || 0) + 1));
+        const W = new Uint32Array(new Uint8Array([...M, 255]).buffer)[0];
+        const n = V.has(W) ? V.get(W) : 0;
+        if (out.bandPixelCounts.length < colours.length) out.bandPixelCounts.push(n);
+        return n === l * b;
+      }).every(Boolean);
+      return ok ? h : null;
+    } finally { document.body.removeChild(o); }
+  };
+
+  try {
+    const [t, l2] = await Promise.all([once(5, 5), once(5, 5)]);
+    out.firstRunOk = !!t;
+    out.secondRunOk = !!l2;
+    out.identical = !!(t && l2 && t === l2);
+    out.result = !!(t && l2 && t === l2);
+  } catch (e) { out.result = false; out.err = String(e); }
+  out.expectedPerBand = 25;
+  return JSON.stringify(out);
+})()"#;
+
+#[tokio::test]
+#[ignore = "launches a browser"]
+async fn canvas_noise_check_passes() {
+    let mut d = Detector::open(1, "about:blank").await;
+    let r = d.eval_async(CANVAS_NOISE_CHECK).await;
+    dump("pixelscan CANVAS_NOISE check", &r);
+    d.close().await;
+
+    assert_eq!(
+        r["result"].as_bool(),
+        Some(true),
+        "CANVAS_NOISE fails. It is non-additional, so pixelscan sets p=false and \
+         rewrites the browser version to 'N or below' in red. Per-band pixel counts \
+         were {} (each should be 25).",
+        r["bandPixelCounts"],
+    );
+}

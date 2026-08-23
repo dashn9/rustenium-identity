@@ -92,7 +92,19 @@ impl Detector {
     /// Launch `preset_id` with the stealth identity applied, tap the page's
     /// traffic, and navigate to `url`.
     pub async fn open(preset_id: u64, url: &str) -> Detector {
-        let mut identity = preset::get_by_id(preset_id).expect("preset id out of range");
+        // A real identity record beats a preset when you want to test the thing
+        // that will actually ship:
+        //   IDENTITY_JSON=/path/to/identity.json cargo test ... -- --ignored
+        let mut identity = match std::env::var("IDENTITY_JSON") {
+            Ok(path) => {
+                let raw = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+                println!("identity from {path}");
+                rustenium_identity::Identity::from_json(&raw)
+                    .unwrap_or_else(|e| panic!("cannot parse {path}: {e}"))
+            }
+            Err(_) => preset::get_by_id(preset_id).expect("preset id out of range"),
+        };
 
         // Override the claimed version without editing the catalogue, so a run
         // can be pointed at whatever binary is being driven:

@@ -79,13 +79,34 @@
         // getImageData, and encode/decode/draw/getImageData — and the second
         // applies this twice, so the two disagreed by 1 on every such pixel.
         // Real hardware round-trips PNG losslessly, which is a one-line probe.
-        var varies = x > 0 && (
+        // Differ from BOTH neighbours, not just the left one.
+        //
+        // "differs from the left" was meant to select antialiased edges, but it
+        // also selects the first column of any solid region that abuts another
+        // solid region. Detectors rely on that staying exact: pixelscan paints
+        // fourteen adjacent 5px colour bands into a 70x5 canvas, re-decodes it,
+        // and requires each band to read back as exactly 25 pixels of its own
+        // colour. Noising the boundary column gave 20-23, which it reports as a
+        // canvas-noise detection — and then displays as a *browser version*
+        // problem, because that test feeds the same flag the version row reads.
+        //
+        // A hard edge has pixel[x-1] != pixel[x] == pixel[x+1]. An antialiased
+        // gradient differs from both sides, so requiring both keeps the entropy
+        // (glyph edges are gradients) and leaves flat-filled geometry alone.
+        // Both comparisons mask bit 0 so re-application stays a no-op.
+        var differsLeft = x > 0 && (
           (r & 0xFE) !== (pr & 0xFE) ||
           (g & 0xFE) !== (pg & 0xFE) ||
           (b & 0xFE) !== (pb & 0xFE) ||
           a !== pa
         );
-        if (varies && a === 255) {
+        var differsRight = x + 1 < width && (
+          (r & 0xFE) !== (data[i + 4] & 0xFE) ||
+          (g & 0xFE) !== (data[i + 5] & 0xFE) ||
+          (b & 0xFE) !== (data[i + 6] & 0xFE) ||
+          a !== data[i + 7]
+        );
+        if (differsLeft && differsRight && a === 255) {
           // Force the low bit to a deterministic function of position instead of
           // adding ±1. Both change the pixel by at most one level, but forcing is
           // IDEMPOTENT: re-applying it is a no-op. That matters because a canvas
