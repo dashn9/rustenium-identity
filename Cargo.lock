@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "rustenium-identity"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "base64 0.22.1",
  "bson",
