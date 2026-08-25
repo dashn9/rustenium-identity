@@ -92,6 +92,19 @@ impl Detector {
     /// Launch `preset_id` with the stealth identity applied, tap the page's
     /// traffic, and navigate to `url`.
     pub async fn open(preset_id: u64, url: &str) -> Detector {
+        Detector::open_inner(preset_id, url, false).await
+    }
+
+    /// As `open`, but with any proxy stripped from the identity and `PROXY_URL`
+    /// ignored.
+    ///
+    /// For the control arm of a test that has to show what a direct connection
+    /// does before claiming the proxied one is clean.
+    pub async fn open_direct(preset_id: u64, url: &str) -> Detector {
+        Detector::open_inner(preset_id, url, true).await
+    }
+
+    async fn open_inner(preset_id: u64, url: &str, force_direct: bool) -> Detector {
         // A real identity record beats a preset when you want to test the thing
         // that will actually ship:
         //   IDENTITY_JSON=/path/to/identity.json cargo test ... -- --ignored
@@ -114,6 +127,16 @@ impl Detector {
                 identity.browser_version = parts;
             }
         }
+        // Point a run at a proxy without editing the catalogue. Worth having on its
+        // own: the WebRTC IP-handling policy is only applied when the identity
+        // carries a proxy, so without this there is no way to exercise it.
+        //   PROXY_URL=http://user:pass@host:port cargo test --test webrtc -- --ignored
+        if force_direct {
+            identity.proxy = None;
+        } else if let Ok(p) = std::env::var("PROXY_URL") {
+            identity.proxy = Some(p);
+        }
+
         println!(
             "launching preset #{preset_id}: {:?} {} / {:?} {:?} / {}",
             identity.os,

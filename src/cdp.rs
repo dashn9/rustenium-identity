@@ -171,7 +171,7 @@ pub async fn apply_identity(
         "userAgentMetadata": { "fullVersion": full_version }
     });
     browser
-        .send_command_extended(ua_cmd.into(), ua_extensions)
+        .send_command_extended(ua_cmd, ua_extensions)
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -189,7 +189,7 @@ pub async fn apply_identity(
             .build()
             .unwrap();
         browser
-            .send_command(device_cmd.into())
+            .send_command(device_cmd)
             .await
             .map_err(|e| IdentityError::CdpError(e.to_string()))?;
     }
@@ -202,7 +202,7 @@ pub async fn apply_identity(
             .build()
             .unwrap();
         browser
-            .send_command(touch_cmd.into())
+            .send_command(touch_cmd)
             .await
             .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -220,7 +220,7 @@ pub async fn apply_identity(
             .build()
             .unwrap();
         browser
-            .send_command(emit_touch_cmd.into())
+            .send_command(emit_touch_cmd)
             .await
             .map_err(|e| IdentityError::CdpError(e.to_string()))?;
     }
@@ -243,7 +243,7 @@ pub async fn apply_identity(
     // that at debug and carries on, so replication to workers is harmless.
     let locale_cmd = SetLocaleOverride::builder().locale(lang0).build();
     browser
-        .send_command(locale_cmd.into())
+        .send_command(locale_cmd)
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -253,7 +253,7 @@ pub async fn apply_identity(
         .build()
         .unwrap();
     browser
-        .send_command(tz_cmd.into())
+        .send_command(tz_cmd)
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 
@@ -263,7 +263,7 @@ pub async fn apply_identity(
         .build()
         .unwrap();
     browser
-        .send_command(hc_cmd.into())
+        .send_command(hc_cmd)
         .await
         .map_err(|e| IdentityError::CdpError(e.to_string()))?;
 

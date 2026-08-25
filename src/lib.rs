@@ -140,6 +140,48 @@ fn host_has_gpu() -> bool {
 /// the WebGL panel, without them it flags nothing. (On Linux, ANGLE over GL is an
 /// ordinary configuration — the harm is specific to hosts whose default is not
 /// GL in the first place.)
+/// Keeps WebRTC from routing around the proxy.
+///
+/// `--proxy-server` carries TCP only. Chrome creates WebRTC's UDP sockets without
+/// consulting the proxy at all, so STUN leaves on the host's own interface and the
+/// server-reflexive candidate carries the real public IP while every HTTP request
+/// carries the proxy's. That pair is not a fingerprint oddity but a deanonymiser:
+/// the page learns the real address and can link every session that ever ran on
+/// this host, proxy or not.
+///
+/// `disable_non_proxied_udp` confines WebRTC to what it can route through the
+/// proxy, which is TCP. The API is untouched — `RTCPeerConnection` constructs,
+/// gathering runs to `complete`, and `getCapabilities()` (the codec list, by far
+/// the larger fingerprint surface here) is unaffected. Only the candidate list
+/// changes, and on a CONNECT proxy it changes completely: measured on Chrome 151,
+/// gathering runs to `complete` and yields *no candidates at all*. The mDNS host
+/// candidate goes with the rest, being UDP itself. So a leak test reads nothing
+/// rather than the wrong thing — a quieter answer than the real IP, but a more
+/// visible one than a short list, which is the shape of the trade.
+///
+/// That state is not invented. `WebRtcIPHandlingPolicy` is a stock Chrome
+/// enterprise policy, set by exactly the networks that do not want WebRTC
+/// bypassing their proxy — uncommon, but coherent with a browser whose traffic is
+/// proxied, which is the trade this makes.
+///
+/// Applied only alongside a proxy: on a direct connection there is nothing to
+/// route around, and a missing srflx candidate would be the only strange thing
+/// about the browser.
+///
+/// **The switch name is version-specific and Chrome ignores what it does not
+/// recognise.** `--force-webrtc-ip-handling-policy` is the name carried in
+/// Chromium's content switches; the string present in a stock Chrome 151 binary is
+/// the unprefixed `--webrtc-ip-handling-policy`, and passing the other one changes
+/// nothing at all — measured, with the real IP still in the candidate list. A
+/// silently ignored flag looks exactly like a working one from the outside, which
+/// is what `tests/webrtc.rs` is for. Re-check it after a Chrome major.
+///
+/// The tell-free version of this is not a browser flag at all — it is a host-level
+/// UDP route (tun2socks, WireGuard, a SOCKS5 exit that carries UDP), where STUN
+/// behaves normally and simply egresses at the proxy's address. Chrome cannot be
+/// configured into that, and neither can this crate.
+const WEBRTC_IP_POLICY_FLAG: &str = "--webrtc-ip-handling-policy=disable_non_proxied_udp";
+
 const SOFTWARE_GL_FLAGS: [&str; 3] = ["--use-gl=angle", "--use-angle=gl", "--ignore-gpu-blocklist"];
 
 /// A rustenium browser session with an identity applied.
@@ -195,6 +237,7 @@ impl IdentitySession {
                     "--proxy-server=http://127.0.0.1:{}",
                     local_addr.port()
                 ));
+                flags.push(WEBRTC_IP_POLICY_FLAG.to_string());
                 chrome_config.browser_flags = Some(flags);
             }
         }
