@@ -298,3 +298,69 @@ async fn creepjs_headless_ratings_are_zero() {
     assert_eq!(headless, "0", "creepjs scored {headless}% headless");
     assert_eq!(stealth, "0", "creepjs scored {stealth}% stealth");
 }
+
+/// The numbers behind the WebGL and Screen panels.
+///
+/// `bold-fail` is not `lies`: creepjs did not catch a patch, it looked the value
+/// up in a table built from real browsers and did not find it. So the fix is
+/// never "spoof it harder" — it is to know which number is off the table, and
+/// that is not visible in the panel, only in the values behind it.
+const SURFACES: &str = r#"(() => {
+  const out = { screen: {}, webgl: {} };
+  const s = window.screen;
+  out.screen = {
+    width: s.width, height: s.height,
+    availWidth: s.availWidth, availHeight: s.availHeight,
+    availLeft: s.availLeft, availTop: s.availTop,
+    colorDepth: s.colorDepth, pixelDepth: s.pixelDepth,
+    devicePixelRatio: window.devicePixelRatio,
+    innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+    outerWidth: window.outerWidth, outerHeight: window.outerHeight,
+    // creepjs reads the taskbar-shaped gap; a bare X server has none.
+    availGapX: s.width - s.availWidth, availGapY: s.height - s.availHeight,
+  };
+
+  const gl = document.createElement('canvas').getContext('webgl');
+  if (gl) {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    out.webgl = {
+      vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : null,
+      renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : null,
+      // The capability profile, which comes from the real backend and is what
+      // the hash is built from.
+      MAX_TEXTURE_SIZE: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+      MAX_RENDERBUFFER_SIZE: gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+      MAX_VIEWPORT_DIMS: [...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) || [])],
+      MAX_VERTEX_UNIFORM_VECTORS: gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS),
+      MAX_FRAGMENT_UNIFORM_VECTORS: gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS),
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+      SHADING_LANGUAGE_VERSION: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+      VERSION: gl.getParameter(gl.VERSION),
+      extensionCount: (gl.getSupportedExtensions() || []).length,
+      extensions: (gl.getSupportedExtensions() || []).join(','),
+    };
+  } else {
+    out.webgl.hasContext = false;
+  }
+  return JSON.stringify(out);
+})()"#;
+
+/// Diagnostic, not a gate: prints the numbers behind the WebGL and Screen
+/// panels so a bold-fail can be attributed to a value rather than guessed at.
+#[tokio::test]
+#[ignore = "launches a browser"]
+async fn report_screen_and_webgl_surfaces() {
+    let mut d = Detector::open(1, "about:blank").await;
+    let r = d.eval(SURFACES).await;
+
+    // Dumped before anything that can fail, so a `NO_IDENTITY` baseline — the
+    // run that shows what this host really renders, which is the only way to
+    // tell a spoofed string from the backend behind it — still prints its
+    // report instead of panicking on the identity it does not have.
+    dump("screen surface", &r["screen"]);
+    dump("webgl surface", &r["webgl"]);
+    if std::env::var("NO_IDENTITY").is_err() {
+        println!("persona claims renderer: {}", d.identity().gpu.webgl_renderer);
+    }
+    d.close().await;
+}

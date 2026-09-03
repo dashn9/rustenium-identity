@@ -57,7 +57,11 @@ const SCRAPE: &str = r#"(() => {
     const line = (ctx.innerText || '').trim().split('\n').map((s) => s.trim()).filter(Boolean).join(' | ');
     if (line && !rows.includes(line)) rows.push(line.slice(0, 200));
   }
-  return JSON.stringify({ rows, bodyHead: (document.body.innerText || '').slice(0, 1200) });
+  // The whole text, not a head slice: the page opens with a long navigation
+  // menu, so the first 1200 characters are all nav and the verdict never
+  // appears in them. An assertion against a head slice cannot fail.
+  const full = document.body.innerText || '';
+  return JSON.stringify({ rows, bodyHead: full.slice(0, 1200), verdict: full });
 })()"#;
 
 /// What the collector reports about the version, from the same APIs it uses.
@@ -104,9 +108,17 @@ async fn fingerprint_is_consistent() {
         "pixelscan's API never answered — the scan did not run, so this proves nothing"
     );
 
-    let body = report["bodyHead"].as_str().unwrap_or("");
+    // Read from the whole page, not `bodyHead`. This assertion used to look at
+    // the first 1200 characters, which are entirely the site's navigation menu —
+    // so it passed on a run whose headline said "Your Browser Fingerprint is
+    // inconsistent", which is the exact thing it exists to catch.
+    let verdict = report["verdict"].as_str().unwrap_or("").to_lowercase();
     assert!(
-        !body.to_lowercase().contains("inconsistent"),
+        !verdict.is_empty(),
+        "read no page text — the scrape returned nothing, so this proves nothing"
+    );
+    assert!(
+        !verdict.contains("fingerprint is inconsistent"),
         "pixelscan called the fingerprint inconsistent; the reason is in the traffic dump above"
     );
 }
@@ -510,4 +522,36 @@ async fn canvas_noise_check_passes() {
          were {} (each should be 25).",
         r["bandPixelCounts"],
     );
+}
+
+/// The verdict pixelscan renders, as words rather than as API fields.
+///
+/// `SCRAPE` above walks leaf elements and misses this: the page's `innerText`
+/// opens with a long navigation menu, so a `bodyHead` slice is all nav and the
+/// row filter finds nothing. What a reader actually reacts to — "masking",
+/// "hosting", "inconsistent" — is further down, so match on the whole text and
+/// return the neighbourhood of every hit.
+const VERDICT_LINES: &str = r#"(() => {
+  const text = (document.body.innerText || '');
+  const lines = text.split(String.fromCharCode(10)).map((s) => s.trim()).filter(Boolean);
+  const want = /mask|hosting|datacenter|data center|inconsisten|consisten|proxy|vpn|detected|outdated|spoof|automat/i;
+  const hits = [];
+  lines.forEach((line, i) => {
+    if (!want.test(line)) return;
+    const around = lines.slice(Math.max(0, i - 1), i + 3).join(' | ');
+    if (!hits.includes(around)) hits.push(around.slice(0, 220));
+  });
+  return JSON.stringify({ hits, lineCount: lines.length });
+})()"#;
+
+#[tokio::test]
+#[ignore = "launches a browser and hits the network"]
+async fn report_pixelscan_verdict() {
+    let mut d = Detector::open(1, &url()).await;
+    d.wait_until(READY, Duration::from_secs(150)).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    let v = d.eval(VERDICT_LINES).await;
+    dump("pixelscan verdict lines", &v);
+    d.close().await;
 }

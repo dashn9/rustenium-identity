@@ -140,6 +140,27 @@ fn host_has_gpu() -> bool {
 /// the WebGL panel, without them it flags nothing. (On Linux, ANGLE over GL is an
 /// ordinary configuration — the harm is specific to hosts whose default is not
 /// GL in the first place.)
+///
+/// On a host that genuinely has no GPU the choice is not between these flags and
+/// none — without them there is no context at all. Measured on the deployment
+/// host (Debian 13, no `/dev/dri`, Chrome 151), CreepJS panels flagged:
+///
+/// | backend | renderer reported | flagged |
+/// |---|---|---|
+/// | none | — (`getContext("webgl")` is null) | no WebGL at all |
+/// | `--use-angle=gl` | `ANGLE (Mesa, llvmpipe …, OpenGL 4.5)` | WebGL |
+/// | `--use-angle=vulkan` | `ANGLE (Mesa, Vulkan … llvmpipe)` | WebGL |
+/// | `--use-angle=swiftshader` + `--enable-unsafe-swiftshader` | `ANGLE (Google, Vulkan … SwiftShader driver)` | WebGL **and Canvas 2d** |
+///
+/// So SwiftShader does start after all, given the unsafe switch — it is simply
+/// worse, because its rasteriser moves the low-entropy canvas off CreepJS's table
+/// too and costs a second panel. `gl` and `vulkan` are equivalent; `gl` is kept.
+///
+/// None of the three reaches a clean WebGL panel, and neither does telling the
+/// truth: a persona claiming llvmpipe verbatim was measured still bold-failing.
+/// CreepJS holds a table of capability profiles from real browsers and no
+/// software rasteriser is in it, so the panel is a property of the host, not of
+/// the persona. The fix is a GPU on the box; there is no flag for it.
 /// Keeps WebRTC from routing around the proxy.
 ///
 /// `--proxy-server` carries TCP only. Chrome creates WebRTC's UDP sockets without
@@ -216,7 +237,9 @@ impl IdentitySession {
                  extension list and precision formats a page reads will describe a \
                  software renderer — only the vendor/renderer strings are spoofed."
             );
-            flags.extend(SOFTWARE_GL_FLAGS.iter().map(|f| f.to_string()));
+            if std::env::var("SKIP_SOFTWARE_GL").is_err() {
+                flags.extend(SOFTWARE_GL_FLAGS.iter().map(|f| f.to_string()));
+            }
         }
         // Set the engine's locale before the first target exists. The CDP
         // override below is authoritative, but it lands after startup, and a

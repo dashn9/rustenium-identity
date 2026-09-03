@@ -33,13 +33,34 @@ use std::time::Duration;
 /// deployment ships so the catalogue has one binary to be right about.
 ///
 ///     CHROME_PATH=/path/to/chrome.exe cargo test --test creepjs -- --ignored
+///
+/// `BROWSER_FLAGS` (comma-separated) is how a run reproduces the way the
+/// deployment launches, which is not the same as a bare `ChromeBrowser::new`:
+/// a session there gets a window manager and `--start-maximized`, and only a
+/// real maximize makes `outerWidth == screen.width`. Measuring without them
+/// reads a window that is a different size from the screen, which is a signal
+/// several panels carry — so the run would be reporting the harness rather than
+/// the identity.
+///
+///     BROWSER_FLAGS=--start-maximized cargo test --test creepjs -- --ignored
 fn chrome_config() -> ChromeConfig {
     ChromeConfig {
         enable_bidi: false,
         enable_cdp: true,
         chrome_executable_path: std::env::var("CHROME_PATH").ok(),
+        browser_flags: extra_browser_flags(),
         ..Default::default()
     }
+}
+
+fn extra_browser_flags() -> Option<Vec<String>> {
+    let flags: Vec<String> = std::env::var("BROWSER_FLAGS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|flag| flag.trim().to_string())
+        .filter(|flag| !flag.is_empty())
+        .collect();
+    (!flags.is_empty()).then_some(flags)
 }
 
 /// Installed before any page script runs, so the detector's own requests are
@@ -122,10 +143,10 @@ impl Detector {
         // Override the claimed version without editing the catalogue, so a run
         // can be pointed at whatever binary is being driven:
         //   PERSONA_VERSION=151.0.7922.138 cargo test ... -- --ignored
-        if let Ok(v) = std::env::var("PERSONA_VERSION") {
-            if let Some(parts) = rustenium_identity::ua::parse_version_parts(&v) {
-                identity.browser_version = parts;
-            }
+        if let Ok(v) = std::env::var("PERSONA_VERSION")
+            && let Some(parts) = rustenium_identity::ua::parse_version_parts(&v)
+        {
+            identity.browser_version = parts;
         }
         // Point a run at a proxy without editing the catalogue. Worth having on its
         // own: the WebRTC IP-handling policy is only applied when the identity
@@ -152,10 +173,12 @@ impl Detector {
             // is true and pixelscan simply refuses to scan, which makes the
             // control useless — it has to differ from the spoofed run only in
             // the identity, not in whether it looks automated.
+            // Added to what BROWSER_FLAGS carries rather than replacing it —
+            // window sizing is part of "only the identity differs" too.
             let mut cfg = chrome_config();
-            cfg.browser_flags = Some(vec![
-                "--disable-blink-features=AutomationControlled".to_string(),
-            ]);
+            let mut flags = cfg.browser_flags.take().unwrap_or_default();
+            flags.push("--disable-blink-features=AutomationControlled".to_string());
+            cfg.browser_flags = Some(flags);
             Detector::Baseline(rustenium::browsers::chrome::browser::ChromeBrowser::new(cfg).await)
         } else {
             Detector::Identity(
