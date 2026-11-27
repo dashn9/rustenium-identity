@@ -146,7 +146,7 @@ impl Detector {
         if let Ok(v) = std::env::var("PERSONA_VERSION")
             && let Some(parts) = rustenium_identity::ua::parse_version_parts(&v)
         {
-            identity.browser_version = parts;
+            identity.browser_version = Some(parts);
         }
         // Point a run at a proxy without editing the catalogue. Worth having on its
         // own: the WebRTC IP-handling policy is only applied when the identity
@@ -159,12 +159,12 @@ impl Detector {
         }
 
         println!(
-            "launching preset #{preset_id}: {:?} {} / {:?} {:?} / {}",
+            "launching preset #{preset_id}: {:?} {:?} / {:?} {:?} / {:?}",
             identity.os,
             identity.os_version,
             identity.browser,
             identity.browser_version,
-            identity.gpu.webgl_renderer,
+            identity.gpu.as_ref().map(|g| &g.webgl_renderer),
         );
 
         let mut d = if std::env::var("NO_IDENTITY").is_ok() {

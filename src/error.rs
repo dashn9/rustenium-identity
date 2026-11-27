@@ -4,6 +4,8 @@ use thiserror::Error;
 pub enum IdentityError {
     #[error("required identity field missing: {0}")]
     MissingField(&'static str),
+    #[error("invalid identity: {0}")]
+    InvalidIdentity(String),
     #[error("CDP command failed: {0}")]
     CdpError(String),
     #[error("UA construction failed: {0}")]

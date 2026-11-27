@@ -82,13 +82,16 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
     // Chromium UA strings are reduced; the full build only reaches a page through
     // the client hints, which `apply_identity` sets separately. The iOS arms below
     // are WebKit, not Chromium, and keep the version as given.
-    let chrome_ua = reduced_version(&identity.browser_version);
-    let chrome_full = full_version(&identity.browser_version);
+    let Some(p) = identity.ua_persona() else {
+        return Err(IdentityError::UaError("UA fields are not all set".into()));
+    };
+    let chrome_ua = reduced_version(p.browser_version);
+    let chrome_full = full_version(p.browser_version);
 
-    match (&identity.os, &identity.browser) {
+    match (p.os, p.browser) {
         // §4.1 Chrome on Windows
         (Os::Windows, Browser::Chrome) => {
-            let nt_version = windows_nt_version(&identity.os_version);
+            let nt_version = windows_nt_version(p.os_version);
             Ok(format!(
                 "Mozilla/5.0 (Windows NT {}; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",
                 nt_version, chrome_ua
@@ -97,7 +100,7 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
 
         // §4.2 Chrome on macOS
         (Os::Macintosh, Browser::Chrome) => {
-            let osx_underscored = identity.os_version.replace('.', "_");
+            let osx_underscored = p.os_version.replace('.', "_");
             Ok(format!(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X {}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",
                 osx_underscored, chrome_ua
@@ -109,7 +112,7 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
             let device = identity.device_model.as_deref().unwrap_or("Pixel 7");
             Ok(format!(
                 "Mozilla/5.0 (Linux; Android {}; {}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Mobile Safari/537.36",
-                identity.os_version, device, chrome_ua
+                p.os_version, device, chrome_ua
             ))
         }
 
@@ -118,24 +121,24 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
             let device = identity.device_model.as_deref().unwrap_or("Pixel 7");
             Ok(format!(
                 "Mozilla/5.0 (Linux; Android {}; {}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Mobile EdgA/{} Safari/537.36",
-                identity.os_version, device, chrome_ua, chrome_ua
+                p.os_version, device, chrome_ua, chrome_ua
             ))
         }
 
         // Safari on iOS
         (Os::Ios, Browser::Safari) => {
-            let os_underscored = identity.os_version.replace('.', "_");
-            let nav_platform = identity.platform.navigator_platform.as_str();
+            let os_underscored = p.os_version.replace('.', "_");
+            let nav_platform = p.platform.navigator_platform.as_str();
             Ok(format!(
                 "Mozilla/5.0 ({}; CPU iPhone OS {} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Mobile/15E148 Safari/604.1",
-                nav_platform, os_underscored, full_version(&identity.browser_version)
+                nav_platform, os_underscored, full_version(p.browser_version)
             ))
         }
 
         // Chrome on iOS (WebKit-based, uses CriOS)
         (Os::Ios, Browser::Chrome) => {
-            let os_underscored = identity.os_version.replace('.', "_");
-            let nav_platform = identity.platform.navigator_platform.as_str();
+            let os_underscored = p.os_version.replace('.', "_");
+            let nav_platform = p.platform.navigator_platform.as_str();
             Ok(format!(
                 "Mozilla/5.0 ({}; CPU iPhone OS {} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/{} Mobile/15E148 Safari/604.1",
                 nav_platform, os_underscored, chrome_full
@@ -144,20 +147,20 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
 
         // Edge on iOS (WebKit-based, uses EdgiOS)
         (Os::Ios, Browser::Edge) => {
-            let os_underscored = identity.os_version.replace('.', "_");
-            let nav_platform = identity.platform.navigator_platform.as_str();
+            let os_underscored = p.os_version.replace('.', "_");
+            let nav_platform = p.platform.navigator_platform.as_str();
             Ok(format!(
                 "Mozilla/5.0 ({}; CPU iPhone OS {} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} EdgiOS/{} Mobile/15E148 Safari/604.1",
-                nav_platform, os_underscored, full_version(&identity.browser_version), chrome_full
+                nav_platform, os_underscored, full_version(p.browser_version), chrome_full
             ))
         }
 
         // Safari on macOS
         (Os::Macintosh, Browser::Safari) => {
-            let osx_underscored = identity.os_version.replace('.', "_");
+            let osx_underscored = p.os_version.replace('.', "_");
             Ok(format!(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X {}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Safari/605.1.15",
-                osx_underscored, full_version(&identity.browser_version)
+                osx_underscored, full_version(p.browser_version)
             ))
         }
 
@@ -171,7 +174,7 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
 
         // Edge on Windows
         (Os::Windows, Browser::Edge) => {
-            let nt_version = windows_nt_version(&identity.os_version);
+            let nt_version = windows_nt_version(p.os_version);
             Ok(format!(
                 "Mozilla/5.0 (Windows NT {}; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36 Edg/{}",
                 nt_version, chrome_ua, chrome_ua
@@ -180,7 +183,7 @@ pub fn build_user_agent(identity: &Identity) -> Result<String, IdentityError> {
 
         // Edge on macOS
         (Os::Macintosh, Browser::Edge) => {
-            let osx_underscored = identity.os_version.replace('.', "_");
+            let osx_underscored = p.os_version.replace('.', "_");
             Ok(format!(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X {}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36 Edg/{}",
                 osx_underscored, chrome_ua, chrome_ua

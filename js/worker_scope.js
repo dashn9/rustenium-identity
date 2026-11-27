@@ -10,9 +10,10 @@
 // Note these are WorkerNavigator.prototype, not Navigator.prototype: the two are
 // separate interfaces and the worker realm only has the former.
 if (typeof WorkerNavigator !== 'undefined') {
-  PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'hardwareConcurrency', {{HARDWARE_CONCURRENCY}});
-  PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'deviceMemory', {{MEMORY}});
-  PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'platform', "{{NAVIGATOR_PLATFORM}}");
+  // Unset values arrive as "" or 0, and are not spoofed.
+  if ({{HARDWARE_CONCURRENCY}}) PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'hardwareConcurrency', {{HARDWARE_CONCURRENCY}});
+  if ({{MEMORY}}) PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'deviceMemory', {{MEMORY}});
+  if ("{{NAVIGATOR_PLATFORM}}") PropertyModifier.spoofProperty(WorkerNavigator.prototype, 'platform', "{{NAVIGATOR_PLATFORM}}");
   // The CDP user-agent override applies to the page target; whether it reaches a
   // dedicated worker is not guaranteed, and a worker still reporting HeadlessChrome
   // while the page reports the persona is checked for directly. Empty means the
@@ -26,6 +27,7 @@ if (typeof WorkerNavigator !== 'undefined') {
 (function () {
   var vendor = "{{WEBGL_VENDOR}}";
   var renderer = "{{WEBGL_RENDERER}}";
+  if (!vendor) return;
   function hook(target) {
     if (typeof target === 'undefined' || !target) return;
     PropertyModifier.spoofMethod(target.prototype, 'getParameter', function (orig) {

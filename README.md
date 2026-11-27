@@ -4,7 +4,8 @@ A Rust crate that transforms a raw CDP browser session into a fully-personified 
 
 ## Features
 
-- **Full UA construction** for all OS/browser combinations (Windows, macOS, Linux, Android, iOS x Chrome, Safari, Edge)
+- **Only what you set is spoofed**: every identity field is optional. An unset field keeps the browser's real value, and each skipped spoof is logged.
+- **Full UA construction** for all OS/browser combinations (Windows, macOS, Linux, Android, iOS x Chrome, Safari, Edge), when all five UA fields (`os`, `os_version`, `platform`, `browser`, `browser_version`) are set
 - **iOS-aware**: CriOS/EdgiOS user agents, no client hints, Safari stealth block for all iOS browsers
 - **CDP emulation overrides**: screen metrics, locale, timezone, touch, hardware concurrency
 - **Client Hints** (Sec-CH-UA) for Chrome/Edge with platform-specific grease brands
@@ -14,10 +15,16 @@ A Rust crate that transforms a raw CDP browser session into a fully-personified 
   - Battery status with randomized percentage
   - History count manipulation
   - Browser-specific overrides (Chrome plugins, Safari vendor, Edge plugins)
-- **Hardware fingerprint protection** (deterministic, seeded per-identity so a persona is
-  stable across sessions): sub-perceptual canvas/WebGL-readPixels pixel noise, AudioContext
-  float noise, and text-metric (font) perturbation
-- **Timezone resolution**: explicit value or auto-fetch from ip-api.com via proxy
+- **Canvas and font noise** (seeded per identity, stable across sessions), applied only when
+  every seed field is set: `os`, `os_version`, `gpu`, `screen`, `hardware_concurrency`,
+  `memory`, `platform`. Audio and WebGL readback are left untouched.
+- **Timezone resolution**: the exit IP (the proxy's, or this host's/VPN's without one) is looked
+  up on ip-api.com; with no `timezone` set its zone is used, and a set `timezone` that differs is
+  warned about
+- **Proxy forwarder and WebRTC block**: with a `proxy`, a local forwarder handles proxies with a
+  username and password, and WebRTC is limited to the proxy so it can't leak the real IP
+- **Languages** are set with Chrome's `--lang` and `--accept-lang` flags, so the real UA and
+  client hints stay intact when the UA isn't spoofed
 - **Runtime GPU update** via `Runtime.evaluate`
 - **Optional BSON** deserialization behind `bson` feature flag
 

@@ -230,8 +230,8 @@ const SPOOF_AUDIT: &str = r#"(async () => {
 #[ignore = "launches a browser"]
 async fn webgl_spoof_is_not_detectable() {
     let mut d = Detector::open(1, "about:blank").await;
-    let expected_renderer = d.identity().gpu.webgl_renderer.clone();
-    let expected_vendor = d.identity().gpu.webgl_vendor.clone();
+    let expected_renderer = d.identity().gpu.as_ref().expect("the preset sets a gpu").webgl_renderer.clone();
+    let expected_vendor = d.identity().gpu.as_ref().expect("the preset sets a gpu").webgl_vendor.clone();
 
     let r = d.eval_async(SPOOF_AUDIT).await;
     dump("webgl spoof audit", &r);
@@ -360,7 +360,7 @@ async fn report_screen_and_webgl_surfaces() {
     dump("screen surface", &r["screen"]);
     dump("webgl surface", &r["webgl"]);
     if std::env::var("NO_IDENTITY").is_err() {
-        println!("persona claims renderer: {}", d.identity().gpu.webgl_renderer);
+        println!("persona claims renderer: {:?}", d.identity().gpu.as_ref().map(|g| &g.webgl_renderer));
     }
     d.close().await;
 }

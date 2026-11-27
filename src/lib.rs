@@ -221,7 +221,7 @@ impl IdentitySession {
             config.identity.timezone.as_deref(),
             config.identity.proxy.as_deref(),
         )
-        .await?;
+        .await;
         let timezone = geo.timezone.clone();
 
         let mut chrome_config = config.chrome;
@@ -245,8 +245,10 @@ impl IdentitySession {
         // override below is authoritative, but it lands after startup, and a
         // worker that was already running keeps the locale it was created with —
         // so a target-count-dependent Intl mismatch is possible without this.
-        if let Some(lang) = config.identity.language.first() {
-            flags.push(format!("--lang={lang}"));
+        // --accept-lang sets navigator.languages and Accept-Language without a UA override.
+        if let Some(list) = config.identity.languages() {
+            flags.push(format!("--lang={}", list[0]));
+            flags.push(format!("--accept-lang={}", list.join(",")));
         }
         chrome_config.browser_flags = Some(flags);
 
@@ -278,12 +280,13 @@ impl IdentitySession {
         // persona claiming a different major is caught with an exact distance.
         // Only the Chromium-based personas apply; Safari and iOS carry a WebKit
         // version.
-        if matches!(config.identity.browser, Browser::Chrome | Browser::Edge)
-            && !matches!(config.identity.os, Os::Ios)
+        if let Some(p) = config.identity.ua_persona()
+            && matches!(p.browser, Browser::Chrome | Browser::Edge)
+            && !matches!(p.os, Os::Ios)
         {
             match read_chromium_version(&mut browser).await {
-                Some(version) if version != config.identity.browser_version => tracing::warn!(
-                    configured = ?config.identity.browser_version,
+                Some(version) if version.as_slice() != p.browser_version => tracing::warn!(
+                    configured = ?p.browser_version,
                     running = ?version,
                     "persona browser_version does not match the running Chromium"
                 ),
@@ -300,20 +303,26 @@ impl IdentitySession {
         // from the real driver, and known (brand → capabilities) pairings are
         // checked. A host whose renderer is far from the claimed card is a
         // pairing that will not hold up.
-        match read_gpu_strings(&mut browser).await {
-            Some((_, renderer)) if renderer != config.identity.gpu.webgl_renderer => {
-                tracing::warn!(
-                    host_renderer = %renderer,
-                    persona_renderer = %config.identity.gpu.webgl_renderer,
-                    "host GPU differs from the persona's; the WebGL capability \
-                     profile comes from the host and will not match the claimed card"
-                )
+        if let Some(gpu) = &config.identity.gpu {
+            match read_gpu_strings(&mut browser).await {
+                Some((_, renderer)) if renderer != gpu.webgl_renderer => {
+                    tracing::warn!(
+                        host_renderer = %renderer,
+                        persona_renderer = %gpu.webgl_renderer,
+                        "host GPU differs from the persona's; the WebGL capability \
+                         profile comes from the host and will not match the claimed card"
+                    )
+                }
+                Some(_) => {}
+                None => tracing::warn!("could not read the real WebGL vendor/renderer"),
             }
-            Some(_) => {}
-            None => tracing::warn!("could not read the real WebGL vendor/renderer"),
         }
 
-        cdp::apply_identity(&mut browser, &config.identity, &timezone).await?;
+        // A failed override (for example an invalid timezone) must not leave Chrome running.
+        if let Err(error) = cdp::apply_identity(&mut browser, &config.identity, timezone.as_deref()).await {
+            let _ = browser.close().await;
+            return Err(error);
+        }
 
         Ok(Self {
             identity: config.identity,

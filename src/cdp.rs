@@ -1,5 +1,5 @@
 use crate::error::IdentityError;
-use crate::identity::{Browser, Identity, Os};
+use crate::identity::{Browser, Identity, Os, UaPersona};
 
 use crate::script;
 use crate::ua;
@@ -43,10 +43,10 @@ fn grease(major: u16) -> (String, &'static str) {
 }
 
 /// Build UserAgentMetadata (Client Hints) for Chrome/Edge identities.
-fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
-    let major_number = identity.browser_version.first().copied().unwrap_or(0);
+fn build_client_hints(identity: &Identity, p: &UaPersona) -> UserAgentMetadata {
+    let major_number = p.browser_version.first().copied().unwrap_or(0);
     let major = major_number.to_string();
-    let full_version = identity
+    let full_version = p
         .browser_version
         .iter()
         .map(|v| v.to_string())
@@ -54,7 +54,7 @@ fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
         .join(".");
     let is_mobile = identity.device_model.is_some();
 
-    let (brand_name, brand_name_full) = match identity.browser {
+    let (brand_name, brand_name_full) = match p.browser {
         Browser::Edge => ("Microsoft Edge", "Microsoft Edge"),
         _ => ("Google Chrome", "Google Chrome"),
     };
@@ -77,7 +77,7 @@ fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
         UserAgentBrandVersion::new("Chromium", &full_version),
     ];
 
-    let platform = match identity.os {
+    let platform = match p.os {
         Os::Windows => "Windows",
         Os::Macintosh => "macOS",
         Os::Linux => "Linux",
@@ -90,8 +90,8 @@ fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
         (String::new(), String::new())
     } else {
         (
-            identity.platform.architecture.clone().unwrap_or_else(|| "x86".into()),
-            identity.platform.bitness.clone().unwrap_or_else(|| "64".into()),
+            p.platform.architecture.clone().unwrap_or_else(|| "x86".into()),
+            p.platform.bitness.clone().unwrap_or_else(|| "64".into()),
         )
     };
     let model = identity.device_model.clone().unwrap_or_default();
@@ -100,7 +100,7 @@ fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
         .brands(brands)
         .full_version_lists(full_version_list)
         .platform(platform)
-        .platform_version(&identity.platform.version)
+        .platform_version(&p.platform.version)
         .architecture(&architecture)
         .model(&model)
         .mobile(is_mobile)
@@ -109,80 +109,87 @@ fn build_client_hints(identity: &Identity) -> UserAgentMetadata {
         .unwrap()
 }
 
-/// Apply all CDP emulation commands and register the stealth script.
+/// Apply the CDP overrides and the init script for the fields that are set.
 pub async fn apply_identity(
     browser: &mut ChromeBrowser,
     identity: &Identity,
-    timezone: &str,
+    timezone: Option<&str>,
 ) -> Result<(), IdentityError> {
-    let user_agent = ua::build_user_agent(identity)?;
     let is_mobile = identity.device_model.is_some();
-
-    // The primary tag drives both `navigator.language` and the engine's own
-    // locale; the whole list drives `navigator.languages` and Accept-Language.
-    let lang0 = identity.language.first().map(String::as_str).unwrap_or_else(|| {
-        tracing::warn!("identity has no language; falling back to en-US");
-        "en-US"
-    });
-
-    // Build client hints for Chrome/Edge (skip iOS — all iOS browsers are WebKit-based)
-    let client_hints = if matches!(identity.browser, Browser::Chrome | Browser::Edge)
-        && !matches!(identity.os, Os::Ios)
-    {
-        Some(build_client_hints(identity))
-    } else {
-        None
-    };
+    let languages = identity.languages();
 
     // Note the emulation overrides below are session-scoped: rustenium replicates
     // them to every target automatically, so a worker's timezone, locale and UA-CH
     // stay consistent with the page's rather than leaking the host's.
 
     // Emulation.setUserAgentOverride
-    //
-    // `acceptLanguage` takes the whole list: Chrome splits it on commas into
-    // `navigator.languages` (first entry becomes `navigator.language`) and
-    // q-weights it into the Accept-Language header. Sending only the primary tag
-    // leaves `navigator.languages` one entry long, which no real profile is.
-    let mut ua_builder = SetUserAgentOverride::builder()
-        .user_agent(&user_agent)
-        .accept_language(identity.language.join(","))
-        .platform(identity.platform.navigator_platform.as_str());
-    if let Some(ref metadata) = client_hints {
-        ua_builder = ua_builder.user_agent_metadata(metadata.clone());
-    }
-    let ua_cmd = ua_builder.build().unwrap();
+    if let Some(p) = identity.ua_persona() {
+        let user_agent = ua::build_user_agent(identity)?;
 
-    // `uaFullVersion` has no non-deprecated way to be set. Chrome derives it from
-    // the legacy scalar `fullVersion`, not from `fullVersionList`, and CDP dropped
-    // that field from the published protocol — so the generated UserAgentMetadata
-    // cannot express it and Chrome falls back to the *real* browser version. Left
-    // alone, getHighEntropyValues(['uaFullVersion']) reports the host's Chrome next
-    // to the persona's everywhere else.
-    //
-    // Measured: the browser still honours the field, so send it alongside.
-    let full_version = identity
-        .browser_version
-        .iter()
-        .map(|v| v.to_string())
-        .collect::<Vec<_>>()
-        .join(".");
-    let ua_extensions = serde_json::json!({
-        "userAgentMetadata": { "fullVersion": full_version }
-    });
-    browser
-        .send_command_extended(ua_cmd, ua_extensions)
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+        // Build client hints for Chrome/Edge (skip iOS — all iOS browsers are WebKit-based)
+        let client_hints = if matches!(p.browser, Browser::Chrome | Browser::Edge)
+            && !matches!(p.os, Os::Ios)
+        {
+            Some(build_client_hints(identity, &p))
+        } else {
+            None
+        };
+
+        // `acceptLanguage` takes the whole list: Chrome splits it on commas into
+        // `navigator.languages` (first entry becomes `navigator.language`) and
+        // q-weights it into the Accept-Language header.
+        let mut ua_builder = SetUserAgentOverride::builder()
+            .user_agent(&user_agent)
+            .platform(p.platform.navigator_platform.as_str());
+        if let Some(list) = languages {
+            ua_builder = ua_builder.accept_language(list.join(","));
+        }
+        if let Some(ref metadata) = client_hints {
+            ua_builder = ua_builder.user_agent_metadata(metadata.clone());
+        }
+        let ua_cmd = ua_builder.build().unwrap();
+
+        // `uaFullVersion` has no non-deprecated way to be set. Chrome derives it from
+        // the legacy scalar `fullVersion`, not from `fullVersionList`, and CDP dropped
+        // that field from the published protocol — so the generated UserAgentMetadata
+        // cannot express it and Chrome falls back to the *real* browser version. Left
+        // alone, getHighEntropyValues(['uaFullVersion']) reports the host's Chrome next
+        // to the persona's everywhere else.
+        //
+        // Measured: the browser still honours the field, so send it alongside.
+        let full_version = p
+            .browser_version
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(".");
+        let ua_extensions = serde_json::json!({
+            "userAgentMetadata": { "fullVersion": full_version }
+        });
+        browser
+            .send_command_extended(ua_cmd, ua_extensions)
+            .await
+            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    } else {
+        let missing = identity.ua_missing();
+        if missing.is_empty() {
+            tracing::info!("user agent not spoofed");
+        } else {
+            tracing::info!(?missing, "user agent not spoofed: UA fields partly set");
+        }
+    }
 
     // Emulation.setDeviceMetricsOverride — only spoof display dimensions for mobile
-    if is_mobile {
-        let screen_width = (identity.screen.logical_width as f64 * identity.screen.density_pixel_ratio as f64) as i64;
-        let screen_height = (identity.screen.logical_height as f64 * identity.screen.density_pixel_ratio as f64) as i64;
+    if is_mobile && identity.screen.is_none() {
+        tracing::info!("screen not spoofed: mobile persona without screen");
+    }
+    if is_mobile && let Some(screen) = &identity.screen {
+        let screen_width = (screen.logical_width as f64 * screen.density_pixel_ratio as f64) as i64;
+        let screen_height = (screen.logical_height as f64 * screen.density_pixel_ratio as f64) as i64;
         let device_cmd = SetDeviceMetricsOverride::builder()
-            .width(identity.screen.logical_width as i64)
-            .height(identity.screen.logical_height as i64)
-            .device_scale_factor(identity.screen.density_pixel_ratio as f64)
+            .width(screen.logical_width as i64)
+            .height(screen.logical_height as i64)
+            .device_scale_factor(screen.density_pixel_ratio as f64)
             .mobile(true)
             .screen_width(screen_width)
             .screen_height(screen_height)
@@ -241,31 +248,43 @@ pub async fn apply_identity(
     // Chrome answers a second override on an already-configured session with
     // "Another locale override is already in effect"; the target manager logs
     // that at debug and carries on, so replication to workers is harmless.
-    let locale_cmd = SetLocaleOverride::builder().locale(lang0).build();
-    browser
-        .send_command(locale_cmd)
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    if let Some(list) = languages {
+        let locale_cmd = SetLocaleOverride::builder().locale(&list[0]).build();
+        browser
+            .send_command(locale_cmd)
+            .await
+            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    } else {
+        tracing::info!("language not spoofed");
+    }
 
     // Emulation.setTimezoneOverride
-    let tz_cmd = SetTimezoneOverride::builder()
-        .timezone_id(timezone)
-        .build()
-        .unwrap();
-    browser
-        .send_command(tz_cmd)
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    if let Some(timezone) = timezone {
+        let tz_cmd = SetTimezoneOverride::builder()
+            .timezone_id(timezone)
+            .build()
+            .unwrap();
+        browser
+            .send_command(tz_cmd)
+            .await
+            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    } else {
+        tracing::info!("timezone not spoofed");
+    }
 
     // Emulation.setHardwareConcurrencyOverride
-    let hc_cmd = SetHardwareConcurrencyOverride::builder()
-        .hardware_concurrency(identity.hardware_concurrency as i64)
-        .build()
-        .unwrap();
-    browser
-        .send_command(hc_cmd)
-        .await
-        .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    if let Some(cores) = identity.hardware_concurrency {
+        let hc_cmd = SetHardwareConcurrencyOverride::builder()
+            .hardware_concurrency(cores as i64)
+            .build()
+            .unwrap();
+        browser
+            .send_command(hc_cmd)
+            .await
+            .map_err(|e| IdentityError::CdpError(e.to_string()))?;
+    } else {
+        tracing::info!("hardware concurrency not spoofed");
+    }
 
     // One registration covers every realm. The target manager applies it to each
     // target already attached and to every one that appears later, installing it
@@ -279,12 +298,11 @@ pub async fn apply_identity(
     //
     // Two sources because a worker realm has no window or document and uses
     // WorkerNavigator, so the document script throws on its first statement there.
-    browser
-        .add_init_script(InitScript {
-            page: Some(script::build_stealth_script(identity)),
-            worker: Some(script::build_worker_script(identity)),
-        })
-        .await;
+    let page = script::build_stealth_script(identity);
+    let worker = script::build_worker_script(identity);
+    if page.is_some() || worker.is_some() {
+        browser.add_init_script(InitScript { page, worker }).await;
+    }
     Ok(())
 }
 

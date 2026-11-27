@@ -7,9 +7,10 @@ if (navigator.webdriver === true) {
   PropertyModifier.spoofProperty(Navigator.prototype, 'webdriver', false);
 }
 
-PropertyModifier.spoofProperty(Navigator.prototype, 'platform', "{{NAVIGATOR_PLATFORM}}");
-PropertyModifier.spoofProperty(Navigator.prototype, 'hardwareConcurrency', {{HARDWARE_CONCURRENCY}});
-PropertyModifier.spoofProperty(Navigator.prototype, 'deviceMemory', {{MEMORY}});
+// Unset values arrive as "" or 0, and are not spoofed.
+if ("{{NAVIGATOR_PLATFORM}}") PropertyModifier.spoofProperty(Navigator.prototype, 'platform', "{{NAVIGATOR_PLATFORM}}");
+if ({{HARDWARE_CONCURRENCY}}) PropertyModifier.spoofProperty(Navigator.prototype, 'hardwareConcurrency', {{HARDWARE_CONCURRENCY}});
+if ({{MEMORY}}) PropertyModifier.spoofProperty(Navigator.prototype, 'deviceMemory', {{MEMORY}});
 
 // WebGL parameter spoofing.
 // UNMASKED_VENDOR_WEBGL (37445) / UNMASKED_RENDERER_WEBGL (37446) are only exposed
@@ -24,6 +25,7 @@ PropertyModifier.spoofProperty(Navigator.prototype, 'deviceMemory', {{MEMORY}});
 (function () {
   var vendor = "{{WEBGL_VENDOR}}";
   var renderer = "{{WEBGL_RENDERER}}";
+  if (!vendor) return;
   function hook(target) {
     if (typeof target === 'undefined' || !target) return;
     PropertyModifier.spoofMethod(target.prototype, 'getParameter', function (orig) {
@@ -50,6 +52,7 @@ PropertyModifier.spoofProperty(Navigator.prototype, 'deviceMemory', {{MEMORY}});
 // EventTarget) instead of an object literal, and Navigator.getBattery — which is
 // on every prototype-audit target list — stays completely untouched.
 (function () {
+  if (!{{HAS_BATTERY}}) return;
   if (typeof BatteryManager === 'undefined') return;
   PropertyModifier.spoofProperty(BatteryManager.prototype, 'charging', {{CHARGING}});
   PropertyModifier.spoofProperty(BatteryManager.prototype, 'chargingTime', {{CHARGING_TIME}});

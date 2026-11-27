@@ -32,7 +32,13 @@ async fn client_hints_reach_the_wire() {
 
     let r = d.eval(SCRAPE).await;
     dump("client hints: headers vs JS", &r);
-    let identity_platform_version = d.identity().platform.version.clone();
+    let identity_platform_version = d
+        .identity()
+        .platform
+        .as_ref()
+        .expect("the preset sets a platform")
+        .version
+        .clone();
     d.close().await;
 
     let headers = &r["headers"];

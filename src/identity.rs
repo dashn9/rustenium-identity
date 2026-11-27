@@ -77,45 +77,114 @@ impl TryFrom<&str> for IdentityCountryGeo {
     }
 }
 
+/// A persona. Unset fields are not spoofed; the browser keeps its real value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub id: Option<u64>,
 
-    /// None device_model implies desktop/laptop
+    /// None means desktop.
     pub device_model: Option<String>,
+    /// Defaults to true (laptop on battery). False keeps the real battery values.
+    #[serde(default = "default_true")]
     pub has_battery: bool,
+    /// Unused; kept so old records still parse.
+    #[serde(default = "default_true")]
     pub has_mouse: bool,
+    #[serde(default)]
     pub has_touch: bool,
 
-    pub os: Os,
-    pub os_version: String,
-    pub platform: PlatformInfo,
-
-    pub browser: Browser,
+    // UA group: the UA is spoofed only when all five are set.
+    pub os: Option<Os>,
+    pub os_version: Option<String>,
+    pub platform: Option<PlatformInfo>,
+    pub browser: Option<Browser>,
     /// e.g. [124, 0, 6367, 78]
-    pub browser_version: Vec<u16>,
+    pub browser_version: Option<Vec<u16>>,
 
-    pub screen: ScreenResolution,
-    pub hardware_concurrency: u8,
+    /// Only used for mobile personas.
+    pub screen: Option<ScreenResolution>,
+    pub hardware_concurrency: Option<u8>,
     /// deviceMemory in GiB
-    pub memory: u8,
-    pub gpu: Gpu,
+    pub memory: Option<u8>,
+    /// WebGL vendor/renderer strings.
+    pub gpu: Option<Gpu>,
 
-    pub geo: IdentityCountryGeo,
+    /// Unused; kept so old records still parse.
+    pub geo: Option<IdentityCountryGeo>,
 
-    /// e.g. ["en-US", "en"]
-    pub language: Vec<String>,
+    /// e.g. ["en-US", "en"]. None or empty keeps the real languages.
+    pub language: Option<Vec<String>>,
     pub history_count: Option<u16>,
     /// Full URL with credentials
     pub proxy: Option<String>,
-    /// IANA timezone string. If None, fetched from ip-api.com via proxy.
+    /// IANA name. Unset with a proxy: the exit IP's timezone is used.
     pub timezone: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// The five UA fields, all set.
+#[derive(Debug, Clone, Copy)]
+pub struct UaPersona<'a> {
+    pub os: &'a Os,
+    pub os_version: &'a str,
+    pub platform: &'a PlatformInfo,
+    pub browser: &'a Browser,
+    pub browser_version: &'a [u16],
 }
 
 impl Identity {
     /// Deserialize from a raw JSON string (MongoDB extended JSON).
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(s)
+    }
+
+    /// The language list, if set and not empty.
+    pub fn languages(&self) -> Option<&[String]> {
+        self.language.as_deref().filter(|list| !list.is_empty())
+    }
+
+    /// The UA fields when all five are set; otherwise None and the UA is not spoofed.
+    pub fn ua_persona(&self) -> Option<UaPersona<'_>> {
+        match (
+            &self.os,
+            &self.os_version,
+            &self.platform,
+            &self.browser,
+            &self.browser_version,
+        ) {
+            (Some(os), Some(os_version), Some(platform), Some(browser), Some(browser_version)) => {
+                Some(UaPersona {
+                    os,
+                    os_version,
+                    platform,
+                    browser,
+                    browser_version,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// UA fields left unset while others are set. Empty if all or none are set.
+    pub fn ua_missing(&self) -> Vec<&'static str> {
+        let fields = [
+            ("os", self.os.is_some()),
+            ("os_version", self.os_version.is_some()),
+            ("platform", self.platform.is_some()),
+            ("browser", self.browser.is_some()),
+            ("browser_version", self.browser_version.is_some()),
+        ];
+        if fields.iter().all(|(_, set)| *set) || fields.iter().all(|(_, set)| !*set) {
+            return Vec::new();
+        }
+        fields
+            .iter()
+            .filter(|(_, set)| !*set)
+            .map(|(name, _)| *name)
+            .collect()
     }
 }
 
