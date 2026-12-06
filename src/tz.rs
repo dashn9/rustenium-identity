@@ -10,8 +10,12 @@ pub struct Geo {
 pub async fn resolve_geo(explicit_tz: Option<&str>, proxy: Option<&str>) -> Geo {
     let explicit = explicit_tz.map(str::to_string);
     let proxy = proxy.filter(|p| !p.is_empty());
+    let exit = fetch_from_ipapi(proxy).await;
+    if let (Some(_), Err(error)) = (proxy, &exit) {
+        tracing::warn!(%error, "proxy check failed");
+    }
 
-    match (explicit, fetch_from_ipapi(proxy).await) {
+    match (explicit, exit) {
         (Some(tz), Ok(exit)) => {
             if exit.timezone.as_deref() != Some(tz.as_str()) {
                 tracing::warn!(
@@ -49,7 +53,7 @@ async fn fetch_from_ipapi(proxy: Option<&str>) -> Result<Geo, IdentityError> {
         .map_err(|e| IdentityError::TimezoneError(format!("http client error: {e}")))?;
 
     let resp: serde_json::Value = client
-        .get("http://ip-api.com/json/?fields=timezone,countryCode")
+        .get("http://ip-api.com/json/?fields=query,timezone,countryCode")
         .send()
         .await
         .map_err(|e| IdentityError::TimezoneError(format!("ip-api request failed: {e}")))?
@@ -63,11 +67,11 @@ async fn fetch_from_ipapi(proxy: Option<&str>) -> Result<Geo, IdentityError> {
         .map(|s| s.to_string())
         .ok_or_else(|| IdentityError::TimezoneError("ip-api returned no timezone".into()))?;
 
-    Ok(Geo {
-        timezone: Some(timezone),
-        country_code: resp
-            .get("countryCode")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_uppercase()),
-    })
+    let country_code = resp.get("countryCode").and_then(|v| v.as_str()).map(|s| s.to_uppercase());
+    if proxy.is_some() {
+        let ip = resp.get("query").and_then(|v| v.as_str()).unwrap_or_default();
+        let country = country_code.as_deref().unwrap_or("?");
+        tracing::info!("proxy working: exit IP {ip} ({country}, {timezone})");
+    }
+    Ok(Geo { timezone: Some(timezone), country_code })
 }

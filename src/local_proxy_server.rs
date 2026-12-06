@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use base64::Engine;
-use tracing::{debug, error, info};
+use tracing::{debug, info, warn};
 
 // ---------------------------------------------------------------------------
 // Config
@@ -88,18 +88,20 @@ impl ProxyServer {
     async fn start_background(self) -> io::Result<SocketAddr> {
         let listener = TcpListener::bind(self.config.bind_addr).await?;
         let addr = listener.local_addr()?;
-        info!("Local proxy overlay listening on {}", addr);
-        tokio::spawn(async move {
-            if let Err(e) = self.run(listener).await {
-                error!("Proxy server exited: {}", e);
-            }
-        });
+        tokio::spawn(async move { self.run(listener).await });
         Ok(addr)
     }
 
-    async fn run(&self, listener: TcpListener) -> Result<(), Box<dyn std::error::Error>> {
+    async fn run(&self, listener: TcpListener) {
         loop {
-            let (stream, client_addr) = listener.accept().await?;
+            let (stream, client_addr) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(e) => {
+                    warn!("proxy could not accept a connection: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
             let config = self.config.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
@@ -114,7 +116,7 @@ impl ProxyServer {
                     .with_upgrades()
                     .await
                 {
-                    error!("Connection error from {}: {}", client_addr, e);
+                    warn!("[{}] Chrome's connection to the proxy failed: {}", client_addr, e);
                 }
             });
         }
@@ -155,15 +157,28 @@ async fn handle_request(
 
     debug!("[{}] CONNECT → {}", client_addr, destination);
 
+    // Reach the destination before answering, so a failure reaches Chrome as a proxy error.
+    let mut upstream = match connect_upstream(&destination, &config).await {
+        Ok(upstream) => upstream,
+        Err(e) => {
+            warn!("proxy could not reach {destination}: {e}");
+            return Ok(Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .body(String::new())
+                .unwrap());
+        }
+    };
+
     tokio::spawn(async move {
         match hyper::upgrade::on(req).await {
             Ok(upgraded) => {
-                let io = TokioIo::new(upgraded);
-                if let Err(e) = handle_tunnel(io, destination, config).await {
-                    error!("[{}] Tunnel error: {}", client_addr, e);
+                let mut client = TokioIo::new(upgraded);
+                match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+                    Ok((up, down)) => debug!("Tunnel closed {}: ↑{}B ↓{}B", destination, up, down),
+                    Err(e) => warn!("[{}] tunnel to {} broke: {}", client_addr, destination, e),
                 }
             }
-            Err(e) => error!("[{}] Upgrade error: {}", client_addr, e),
+            Err(e) => warn!("[{}] tunnel to {} could not start: {}", client_addr, destination, e),
         }
     });
 
@@ -177,37 +192,25 @@ async fn handle_request(
 // Tunnel
 // ---------------------------------------------------------------------------
 
-async fn handle_tunnel(
-    client: TokioIo<hyper::upgrade::Upgraded>,
-    destination: String,
-    config: Arc<ProxyConfig>,
-) -> io::Result<()> {
-    let mut upstream = match &config.upstream_proxy {
-        Some(proxy_addr) => {
-            connect_via_upstream(
-                proxy_addr,
-                &destination,
-                config.upstream_username.as_deref(),
-                config.upstream_password.as_deref(),
-            )
-            .await?
+/// A stream to `destination`, through the upstream proxy when one is set; gives up after 15 s.
+async fn connect_upstream(destination: &str, config: &ProxyConfig) -> io::Result<TcpStream> {
+    let connect = async {
+        match &config.upstream_proxy {
+            Some(proxy_addr) => {
+                connect_via_upstream(
+                    proxy_addr,
+                    destination,
+                    config.upstream_username.as_deref(),
+                    config.upstream_password.as_deref(),
+                )
+                .await
+            }
+            None => TcpStream::connect(destination).await,
         }
-        None => TcpStream::connect(&destination).await?,
     };
-
-    let (mut cr, mut cw) = tokio::io::split(client);
-    let (mut ur, mut uw) = upstream.split();
-
-    match tokio::try_join!(
-        tokio::io::copy(&mut cr, &mut uw),
-        tokio::io::copy(&mut ur, &mut cw),
-    ) {
-        Ok((up, down)) => {
-            debug!("Tunnel closed {}: ↑{}B ↓{}B", destination, up, down);
-            Ok(())
-        }
-        Err(e) => Err(e),
-    }
+    tokio::time::timeout(std::time::Duration::from_secs(15), connect)
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out after 15 s"))?
 }
 
 async fn connect_via_upstream(
@@ -216,7 +219,9 @@ async fn connect_via_upstream(
     username: Option<&str>,
     password: Option<&str>,
 ) -> io::Result<TcpStream> {
-    let mut stream = TcpStream::connect(proxy_addr).await?;
+    let mut stream = TcpStream::connect(proxy_addr)
+        .await
+        .map_err(|e| io::Error::new(e.kind(), format!("could not connect to the proxy {proxy_addr}: {e}")))?;
 
     let auth_header = match (username, password) {
         (Some(u), Some(p)) => {
@@ -232,16 +237,21 @@ async fn connect_via_upstream(
     );
     stream.write_all(req.as_bytes()).await?;
 
-    let mut buf = vec![0u8; 4096];
-    let n = stream.read(&mut buf).await?;
-    let resp = String::from_utf8_lossy(&buf[..n]);
-    if !resp.contains("200") {
+    // Read the whole reply header byte by byte; a byte left unread would corrupt the tunnel.
+    let mut reply = Vec::new();
+    let mut byte = [0u8; 1];
+    while !reply.ends_with(b"\r\n\r\n") {
+        if reply.len() > 8192 || stream.read(&mut byte).await? == 0 {
+            return Err(io::Error::other("the proxy sent no complete CONNECT reply"));
+        }
+        reply.push(byte[0]);
+    }
+    let reply = String::from_utf8_lossy(&reply);
+    let status = reply.lines().next().unwrap_or_default();
+    if !status.split_whitespace().nth(1).is_some_and(|code| code.starts_with('2')) {
         return Err(io::Error::new(
             io::ErrorKind::ConnectionRefused,
-            format!(
-                "Upstream proxy rejected CONNECT: {}",
-                resp.lines().next().unwrap_or("unknown")
-            ),
+            format!("the proxy refused CONNECT: {status}"),
         ));
     }
 
@@ -259,6 +269,7 @@ pub async fn start_overlay(proxy_url: &str) -> Result<SocketAddr, Box<dyn std::e
     let config = ProxyConfig::from_proxy_url(proxy_url)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let addr = ProxyServer::new(config).start_background().await?;
+    info!("proxy in use: {proxy_url} (Chrome connects through {addr})");
     Ok(addr)
 }
 
