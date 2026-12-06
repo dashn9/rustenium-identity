@@ -15,7 +15,7 @@
 use crate::error::IdentityError;
 use crate::identity::{
     Browser, Gpu, Identity, IdentityCountryGeo, NavigatorPlatform, Os, PlatformInfo,
-    ScreenResolution,
+    ScreenResolution, noise_seed_from,
 };
 
 // ---------------------------------------------------------------------------
@@ -100,6 +100,7 @@ fn all() -> [Identity; 10] {
         // 1 — Windows 11 / Chrome / Desktop / NVIDIA RTX 3080
         Identity {
             id: Some(1),
+            noise_seed: Some(noise_seed_from(vec!["1"])),
             device_model: None,
             has_battery: false,
             has_mouse: true,
@@ -122,6 +123,7 @@ fn all() -> [Identity; 10] {
         // 2 — Windows 10 / Edge / Desktop / Intel UHD 630
         Identity {
             id: Some(2),
+            noise_seed: Some(noise_seed_from(vec!["2"])),
             device_model: None,
             has_battery: false,
             has_mouse: true,
@@ -144,6 +146,7 @@ fn all() -> [Identity; 10] {
         // 3 — macOS Ventura / Safari / Desktop / Apple M2
         Identity {
             id: Some(3),
+            noise_seed: Some(noise_seed_from(vec!["3"])),
             device_model: None,
             has_battery: true,
             has_mouse: true,
@@ -166,6 +169,7 @@ fn all() -> [Identity; 10] {
         // 4 — macOS Monterey / Chrome / Desktop / Apple M1
         Identity {
             id: Some(4),
+            noise_seed: Some(noise_seed_from(vec!["4"])),
             device_model: None,
             has_battery: true,
             has_mouse: true,
@@ -188,6 +192,7 @@ fn all() -> [Identity; 10] {
         // 5 — Ubuntu Linux / Chrome / Desktop / NVIDIA GTX 1650
         Identity {
             id: Some(5),
+            noise_seed: Some(noise_seed_from(vec!["5"])),
             device_model: None,
             has_battery: false,
             has_mouse: true,
@@ -210,6 +215,7 @@ fn all() -> [Identity; 10] {
         // 6 — Android / Chrome Mobile / Pixel 7 / Adreno 730
         Identity {
             id: Some(6),
+            noise_seed: Some(noise_seed_from(vec!["6"])),
             device_model: Some("Pixel 7".into()),
             has_battery: true,
             has_mouse: false,
@@ -241,6 +247,7 @@ fn all() -> [Identity; 10] {
         // 7 — iOS / Safari Mobile / iPhone 15 / Apple GPU
         Identity {
             id: Some(7),
+            noise_seed: Some(noise_seed_from(vec!["7"])),
             device_model: Some("iPhone 15".into()),
             has_battery: true,
             has_mouse: false,
@@ -268,6 +275,7 @@ fn all() -> [Identity; 10] {
         // 8 — Windows 11 / Chrome / Laptop + touch / AMD Radeon RX 6600
         Identity {
             id: Some(8),
+            noise_seed: Some(noise_seed_from(vec!["8"])),
             device_model: None,
             has_battery: true,
             has_mouse: true,
@@ -290,6 +298,7 @@ fn all() -> [Identity; 10] {
         // 9 — macOS Sonoma / Chrome / Desktop / Apple M3 Pro
         Identity {
             id: Some(9),
+            noise_seed: Some(noise_seed_from(vec!["9"])),
             device_model: None,
             has_battery: true,
             has_mouse: true,
@@ -312,6 +321,7 @@ fn all() -> [Identity; 10] {
         // 10 — Android / Chrome Mobile / Samsung Galaxy S23 / Xclipse 920
         Identity {
             id: Some(10),
+            noise_seed: Some(noise_seed_from(vec!["10"])),
             device_model: Some("SM-S911B".into()),
             has_battery: true,
             has_mouse: false,

@@ -15,9 +15,8 @@ A Rust crate that transforms a raw CDP browser session into a fully-personified 
   - Battery status with randomized percentage
   - History count manipulation
   - Browser-specific overrides (Chrome plugins, Safari vendor, Edge plugins)
-- **Canvas and font noise** (seeded per identity, stable across sessions), applied only when
-  every seed field is set: `os`, `os_version`, `gpu`, `screen`, `hardware_concurrency`,
-  `memory`, `platform`. Audio and WebGL readback are left untouched.
+- **Canvas and font noise**, applied only when `noise_seed` is set; `noise_seed_from(vec![...])`
+  turns any values you have into a stable seed. Audio and WebGL readback are left untouched.
 - **Timezone resolution**: the exit IP (the proxy's, or this host's/VPN's without one) is looked
   up on ip-api.com; with no `timezone` set its zone is used, and a set `timezone` that differs is
   warned about

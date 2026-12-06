@@ -119,10 +119,18 @@ pub struct Identity {
     pub proxy: Option<String>,
     /// IANA name. Unset with a proxy: the exit IP's timezone is used.
     pub timezone: Option<String>,
+    /// Canvas and font noise seed; None means no noise. See `noise_seed_from`.
+    pub noise_seed: Option<u32>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+/// A stable seed for `noise_seed` from any values you have (FNV-1a).
+pub fn noise_seed_from(parts: Vec<&str>) -> u32 {
+    let text = parts.join("|");
+    text.bytes().fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
 /// The five UA fields, all set.

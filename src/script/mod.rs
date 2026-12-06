@@ -12,7 +12,7 @@ const BROWSER_EDGE_JS: &str = include_str!("../../js/browser_edge.js");
 /// None when nothing is set, so nothing (not even the toString hook) is injected.
 pub fn build_stealth_script(identity: &Identity) -> Option<String> {
     let persona = identity.ua_persona();
-    let seed = fingerprint_seed(identity);
+    let seed = identity.noise_seed;
     if identity.memory.is_none() {
         tracing::info!("device memory not spoofed");
     }
@@ -26,7 +26,7 @@ pub fn build_stealth_script(identity: &Identity) -> Option<String> {
         tracing::info!("battery not spoofed");
     }
     if seed.is_none() {
-        tracing::info!("canvas and font noise not applied: a seed field is unset");
+        tracing::info!("canvas and font noise not applied: noise_seed is unset");
     }
     if persona.is_none()
         && identity.hardware_concurrency.is_none()
@@ -100,7 +100,7 @@ pub fn build_stealth_script(identity: &Identity) -> Option<String> {
         .replace("{{BATTERY_PERCENTAGE}}", &battery_percentage.to_string())
         .replace("{{BROWSER_BLOCK}}", &browser_block);
 
-    // Canvas and font noise; only when every seed field is set.
+    // Canvas and font noise; only when noise_seed is set.
     let hardware = seed
         .map(|seed| HARDWARE_JS.replace("{{FP_SEED}}", &seed.to_string()))
         .unwrap_or_default();
@@ -155,37 +155,6 @@ pub fn build_worker_script(identity: &Identity) -> Option<String> {
         "(function() {{\n{}\n;\n{}\n}})();",
         PROPERTY_MODIFIER_JS, worker_scope
     ))
-}
-
-/// Stable seed for the canvas and font noise; None if any field it hashes is unset.
-pub(crate) fn fingerprint_seed(identity: &Identity) -> Option<u32> {
-    let os = identity.os.as_ref()?;
-    let os_version = identity.os_version.as_ref()?;
-    let gpu = identity.gpu.as_ref()?;
-    let screen = identity.screen.as_ref()?;
-    let hardware_concurrency = identity.hardware_concurrency?;
-    let memory = identity.memory?;
-    let platform = identity.platform.as_ref()?;
-    let material = format!(
-        "{:?}|{}|{}|{}|{}|{}x{}|{}|{}|{}",
-        os,
-        os_version,
-        gpu.webgl_vendor,
-        gpu.webgl_renderer,
-        identity.id.unwrap_or(0),
-        screen.original_width,
-        screen.original_height,
-        hardware_concurrency,
-        memory,
-        platform.navigator_platform.as_str(),
-    );
-    // FNV-1a (32-bit).
-    let mut h: u32 = 0x811c_9dc5;
-    for b in material.as_bytes() {
-        h ^= *b as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    Some(h)
 }
 
 fn escape_js(s: &str) -> String {
